@@ -160,7 +160,9 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] If a buyer pays but an order stays `pending` (missed/rejected Paystack webhook), recover it
       with `php artisan store:reconcile-orders` — it re-verifies pending store orders against
       Paystack using the same checks as the webhook and marks genuinely-paid ones `paid` and
-      queues the receipt. Preview first with `--dry-run`; scope with `--store=<id>` or
+      queues the receipt. It runs automatically **hourly** from the scheduler (newest orders
+      first), so a stuck order normally recovers within an hour; run the command by hand to
+      recover immediately. Preview first with `--dry-run`; scope with `--store=<id>` or
       `--limit=<n>` (default 100, max 1000). It only handles store orders, not subscription
       billing events. If the same order is also invisible to the merchant, confirm the order's
       `store_id` matches that merchant's `users.store_id` — reconciling payment does not change
