@@ -212,6 +212,10 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] With a real, opted-in phone, run the shopper flow end to end: MENU → add digital and
       physical items → CART → CHECKOUT → pickup/delivery → pay → confirm order status and the
       digital download only after verified payment.
+- [ ] After paying, confirm the browser returns to `/checkout/return`, the page shows the order
+      number (and a WhatsApp button when a number is resolvable), and sending that order number
+      on WhatsApp returns the receipt/tracking status. This path must work even if the Paystack
+      webhook is delayed.
 - [ ] Replay the webhook and confirm no duplicate activation or fulfillment.
 - [ ] Verify a second store cannot see the first store's products/orders (tenant isolation).
 - [ ] Cancel or let a subscription lapse and confirm new sales stop and access re-locks; then

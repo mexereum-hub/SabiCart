@@ -38,5 +38,6 @@ Route::middleware('auth')->group(function(){
 Route::get('/webhooks/whatsapp',[WebhookController::class,'verifyMeta']);
 Route::post('/webhooks/whatsapp',[WebhookController::class,'meta']);
 Route::post('/webhooks/platform',[WebhookController::class,'platform']);
+Route::get('/checkout/return',[WebhookController::class,'checkoutReturn'])->middleware('throttle:20,1');
 Route::get('/media/{path}',[WebhookController::class,'media'])->where('path','.*');
 Route::get('/download/{token}',[WebhookController::class,'download']);
