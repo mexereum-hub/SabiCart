@@ -137,10 +137,6 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] (Optional) To also deliver merchant activation codes via WhatsApp, set
       `PLATFORM_WHATSAPP_PHONE_ID` and `PLATFORM_WHATSAPP_TOKEN` to a platform-owned sender
       authorized to this app. If left blank, codes are emailed only.
-- [ ] (Optional) For the product **carousel**, create the approved marketing carousel template on
-      **each merchant WABA** with the same name and language, then set `META_CAROUSEL_TEMPLATE`,
-      `META_CAROUSEL_LANGUAGE` and `META_CAROUSEL_CARDS` (see `docs/carousel-template.md`). Confirm
-      a card tap adds the right product and that products without images show the placeholder.
 - [ ] Confirm opt-in, message templates and the 24-hour customer-service window rules; the app
       uses a conservative 23-hour window before marking free-form messages expired.
 - [ ] Send a test inbound message and confirm it lands in `webhook_events` and is processed.
@@ -161,6 +157,16 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] Confirm jobs do not overlap and monitor the admin **failed webhooks** list.
 - [ ] Know the worker's per-run limits (2 webhook events, 2 checkout inits, 4 outbound messages)
       and watch for backlog on shared hosting.
+- [ ] If a buyer pays but an order stays `pending` (missed/rejected Paystack webhook), recover it
+      with `php artisan store:reconcile-orders` — it re-verifies pending store orders against
+      Paystack using the same checks as the webhook and marks genuinely-paid ones `paid` and
+      queues the receipt. Preview first with `--dry-run`; scope with `--store=<id>` or
+      `--limit=<n>` (default 100, max 1000). It only handles store orders, not subscription
+      billing events. If the same order is also invisible to the merchant, confirm the order's
+      `store_id` matches that merchant's `users.store_id` — reconciling payment does not change
+      order ownership.
+- [ ] (Optional) Add a **second** cron job that pulls new code from GitHub automatically —
+      see section **M. Automatic deploy from GitHub**.
 
 ## H. Security hardening
 
@@ -219,6 +225,50 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] Know how to disable checkout quickly (e.g. put the store into the admin-suspended/pending
       state) if payment or messaging breaks.
 - [ ] Document who to contact at Paystack/Meta for account issues.
+
+## M. Automatic deploy from GitHub (optional)
+
+The app can pull new commits from GitHub on a schedule instead of uploading files by hand.
+`scripts/deploy.sh` only **fast-forwards**, refuses to overwrite locally edited tracked files,
+ignores runtime files (uploads, logs, `storage/framework/installed`, `vendor/`) and never
+touches `.env`.
+
+One-time setup — the server must be a **git checkout** of the repo:
+
+- [ ] If `saas-php` was uploaded as a plain folder, convert it in place. `.env`, `vendor/`,
+      `storage/` and uploads are all untracked, so nothing is lost:
+      ```bash
+      cd /home/CPANEL_USER/saas-php
+      git init
+      git remote add origin https://github.com/mexereum-hub/SabiCart.git
+      git fetch origin master
+      git checkout -b master --track origin/master
+      ```
+- [ ] Give the server read access to the private repo: add a **GitHub deploy key**
+      (repo → Settings → Deploy keys, read-only) and use the SSH remote, or use a fine-grained
+      read-only token in a git credential store. Confirm with `git fetch origin master`.
+- [ ] Commit and push `scripts/deploy.sh` from your machine so the server can pull it.
+- [ ] Run it once by hand and confirm it ends with "already up to date":
+      `bash /home/CPANEL_USER/saas-php/scripts/deploy.sh`
+- [ ] Add the **second** cPanel cron job, every 5 minutes (use your real paths/PHP binary):
+      ```
+      */5 * * * * APP_DIR=/home/CPANEL_USER/saas-php BRANCH=master PHP_BIN=/usr/local/bin/php bash /home/CPANEL_USER/saas-php/scripts/deploy.sh >> /home/CPANEL_USER/saas-php/storage/logs/deploy.log 2>&1
+      ```
+      If `/usr/local/bin/php` is not 8.4+, use e.g. `/opt/cpanel/ea-php84/root/usr/bin/php`.
+
+What each run does (all logged to `storage/logs/deploy.log`):
+`git fetch` → compare `HEAD` with `origin/master` → if different and the tracked tree is clean,
+`git merge --ff-only` → `composer install` (only when `composer.lock` changed **and** Composer
+exists) → `php artisan migrate --force` → `php artisan optimize:clear`.
+
+Notes:
+
+- New migrations are applied on deploy (the app only auto-migrates on first install).
+- `.env` is never modified; if `.env.example` changed, the log warns you to review it.
+- To pause auto-deploy, disable the cron entry.
+- To roll back, check out an older commit (`git reset --hard <sha>` then
+  `php artisan optimize:clear`). Migrations are additive; take a database snapshot before
+  risky releases (see section **L**).
 
 ---
 

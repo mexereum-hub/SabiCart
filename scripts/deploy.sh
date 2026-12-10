@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+#
+# SabiCart auto-deploy: pull the latest code from GitHub and update the server.
+#
+# Safe by design:
+#   * only fast-forwards (never merges, rebases or hard-resets the working tree)
+#   * refuses to deploy if tracked files have local edits (hotfixes are protected)
+#   * ignores untracked runtime files (uploads, storage/framework/installed, logs)
+#   * runs one deploy at a time (lock file) so overlapping cron runs cannot collide
+#   * only installs Composer deps when composer.lock changed, and only if Composer exists
+#
+# The server checkout MUST be a git clone of https://github.com/mexereum-hub/SabiCart.git
+# on branch master. See PRODUCTION.md ("M. Automatic deploy from GitHub") for setup.
+#
+# Usage (cron, every 5 minutes):
+#   */5 * * * * APP_DIR=/home/USER/saas-php BRANCH=master \
+#       bash /home/USER/saas-php/scripts/deploy.sh >> /home/USER/saas-php/storage/logs/deploy.log 2>&1
+#
+# Environment overrides:
+#   APP_DIR       Path to the Laravel app root            (default: parent of this script)
+#   BRANCH        Git branch to deploy                    (default: master)
+#   REMOTE        Git remote name                         (default: origin)
+#   PHP_BIN       PHP CLI binary used for artisan         (default: php)
+#   COMPOSER_BIN  Composer binary                         (default: composer)
+#   FORCE=1       Deploy even if tracked files are dirty  (default: refuse)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+BRANCH="${BRANCH:-master}"
+REMOTE="${REMOTE:-origin}"
+PHP_BIN="${PHP_BIN:-php}"
+COMPOSER_BIN="${COMPOSER_BIN:-composer}"
+FORCE="${FORCE:-0}"
+
+log()  { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+die()  { log "ERROR: $*"; exit 1; }
+
+cd "$APP_DIR" || die "cannot cd to APP_DIR=$APP_DIR"
+[ -d .git ] || die "$APP_DIR is not a git repository (the server must be a git clone)"
+command -v git >/dev/null 2>&1 || die "git binary not found"
+if ! command -v "$PHP_BIN" >/dev/null 2>&1 && [ ! -x "$PHP_BIN" ]; then
+  die "PHP CLI not found: $PHP_BIN (set PHP_BIN to your 8.4+ binary)"
+fi
+
+# git on shared hosting can trip over 'dubious ownership' when cron runs as another
+# user than the file owner; scope the safe.directory exception to this repo only.
+git_() { git -c safe.directory="$APP_DIR" "$@"; }
+
+# --- One deploy at a time -----------------------------------------------------
+LOCK_DIR="$APP_DIR/storage/logs"
+mkdir -p "$LOCK_DIR" 2>/dev/null || true
+LOCK_FILE="$LOCK_DIR/deploy.lock"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$LOCK_FILE"
+  if ! flock -n 9; then log "another deploy is already running; exiting"; exit 0; fi
+else
+  if ! mkdir "$LOCK_FILE.d" 2>/dev/null; then
+    log "another deploy is already running; exiting"; exit 0
+  fi
+  trap 'rmdir "$LOCK_FILE.d" 2>/dev/null || true' EXIT
+fi
+
+# --- Fetch and compare --------------------------------------------------------
+log "fetching $REMOTE/$BRANCH"
+git_ fetch --quiet --prune "$REMOTE" "$BRANCH" \
+  || die "git fetch failed (check the deploy key / access token and network)"
+
+LOCAL="$(git_ rev-parse HEAD)"
+TARGET="$(git_ rev-parse "$REMOTE/$BRANCH")"
+
+if [ "$LOCAL" = "$TARGET" ]; then
+  log "already up to date ($LOCAL)"
+  exit 0
+fi
+
+# Protect local hotfixes: only tracked modifications block a deploy. Untracked
+# runtime files (storage/framework/installed, logs, uploads, vendor) are ignored.
+if [ "$FORCE" != "1" ] && [ -n "$(git_ status --porcelain --untracked-files=no)" ]; then
+  die "tracked files have local changes; refusing to deploy. Commit/stash them or set FORCE=1"
+fi
+
+log "deploying $LOCAL -> $TARGET"
+git_ merge --ff-only "$TARGET" >/dev/null 2>&1 \
+  || die "fast-forward merge failed (history diverged?); resolve manually on the server"
+
+# Warn when the environment contract changed, since .env is not tracked.
+if ! git_ diff --quiet "$LOCAL" "$TARGET" -- .env.example; then
+  log "WARNING: .env.example changed; review it and update .env if new keys were added"
+fi
+
+# --- Composer dependencies ----------------------------------------------------
+if [ -f vendor/autoload.php ]; then
+  if ! git_ diff --quiet "$LOCAL" "$TARGET" -- composer.lock; then
+    if command -v "$COMPOSER_BIN" >/dev/null 2>&1; then
+      log "composer.lock changed; running composer install"
+      "$COMPOSER_BIN" install --no-dev --optimize-autoloader --no-interaction \
+        || die "composer install failed"
+    else
+      log "WARNING: composer.lock changed but Composer is unavailable; upload vendor/ manually"
+    fi
+  fi
+elif command -v "$COMPOSER_BIN" >/dev/null 2>&1; then
+  log "vendor/ missing; running composer install"
+  "$COMPOSER_BIN" install --no-dev --optimize-autoloader --no-interaction \
+    || die "composer install failed"
+else
+  log "WARNING: vendor/autoload.php is missing and Composer is unavailable; upload vendor/ manually"
+fi
+
+# --- Migrations, caches and storage link -------------------------------------
+if [ -f vendor/autoload.php ]; then
+  log "running database migrations"
+  "$PHP_BIN" artisan migrate --force \
+    || die "migrations failed; fix the database, then re-run this script"
+
+  log "clearing compiled caches"
+  "$PHP_BIN" artisan optimize:clear >/dev/null 2>&1 \
+    || log "WARNING: optimize:clear reported an error (non-fatal)"
+
+  if [ ! -e public/storage ]; then
+    log "creating public storage link"
+    "$PHP_BIN" artisan storage:link >/dev/null 2>&1 \
+      || log "WARNING: storage:link failed (non-fatal)"
+  fi
+else
+  log "WARNING: skipping artisan (vendor/autoload.php missing)"
+fi
+
+log "deployed $TARGET successfully"

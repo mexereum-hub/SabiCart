@@ -2,7 +2,7 @@
 
 return [
     'paystack' => ['platform_key' => env('PAYSTACK_PLATFORM_SECRET_KEY'), 'platform_webhook_secret' => env('PAYSTACK_PLATFORM_WEBHOOK_SECRET')],
-    'meta' => ['app_secret' => env('META_APP_SECRET'), 'verify_token' => env('META_VERIFY_TOKEN'), 'version' => env('META_API_VERSION', 'v24.0'), 'platform_phone_number_id' => env('PLATFORM_WHATSAPP_PHONE_ID'), 'platform_token' => env('PLATFORM_WHATSAPP_TOKEN'), 'carousel_template' => env('META_CAROUSEL_TEMPLATE'), 'carousel_language' => env('META_CAROUSEL_LANGUAGE', 'en_US'), 'carousel_cards' => env('META_CAROUSEL_CARDS', 3)],
+    'meta' => ['app_secret' => env('META_APP_SECRET'), 'verify_token' => env('META_VERIFY_TOKEN'), 'version' => env('META_API_VERSION', 'v24.0'), 'platform_phone_number_id' => env('PLATFORM_WHATSAPP_PHONE_ID'), 'platform_token' => env('PLATFORM_WHATSAPP_TOKEN')],
 
     /*
     |--------------------------------------------------------------------------
