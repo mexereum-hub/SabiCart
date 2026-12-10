@@ -1,0 +1,42 @@
+<?php
+
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\AccountController;
+use App\Http\Controllers\ActivationController;
+use App\Http\Controllers\SetupController;
+use App\Http\Controllers\WebhookController;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/',fn()=>redirect()->route('login'));
+Route::get('/privacy', fn () => view('policies.privacy'));
+
+foreach (['terms' => 'terms', 'data-deletion' => 'data-deletion'] as $path => $page) {
+ Route::get('/'.$path, function () use ($page) {
+  abort_unless(config('policies.preview'), 404);
+  return view('policies.'.$page);
+ });
+}
+Route::get('/setup',[SetupController::class,'form']);
+Route::post('/setup',[SetupController::class,'save'])->middleware('throttle:5,1');
+Route::get('/login',fn()=>view('login'))->name('login')->middleware('guest');
+Route::post('/login',function(Request $r){$v=$r->validate(['email'=>'required|email','password'=>'required|string']);if(!Auth::attempt(['email'=>strtolower($v['email']),'password'=>$v['password'],'enabled'=>true]))return back()->withErrors(['email'=>'Invalid credentials.'])->onlyInput('email');$r->session()->regenerate();return redirect($r->user()->role==='superadmin'?'/admin':'/merchant');})->middleware(['guest','throttle:5,1']);
+Route::post('/logout',function(Request $r){Auth::logout();$r->session()->invalidate();$r->session()->regenerateToken();return redirect('/login');})->middleware('auth');
+Route::middleware('auth')->group(function(){
+ Route::get('/account',[AccountController::class,'form']);Route::post('/account',[AccountController::class,'change'])->middleware('throttle:5,1');
+ Route::get('/admin',[DashboardController::class,'adminHome']);Route::post('/admin/stores',[DashboardController::class,'onboard']);Route::post('/admin/stores/{id}',[DashboardController::class,'storeUpdate']);Route::post('/admin/stores/{id}/status',[DashboardController::class,'storeStatus']);Route::post('/admin/stores/{id}/activation',[DashboardController::class,'sendActivation']);Route::post('/admin/plans',[DashboardController::class,'planCreate']);Route::post('/admin/plans/{id}',[DashboardController::class,'planUpdate']);Route::post('/admin/plans/{id}/status',[DashboardController::class,'planStatus']);Route::post('/admin/events/{id}/retry',[DashboardController::class,'retryEvent']);
+ Route::get('/activate',[ActivationController::class,'form'])->name('activate');Route::post('/activate',[ActivationController::class,'verify'])->middleware('throttle:5,1');
+ Route::middleware('activated')->group(function(){
+  Route::get('/merchant/subscription',[BillingController::class,'show'])->name('subscription');Route::post('/merchant/subscription',[BillingController::class,'start']);Route::get('/merchant/subscription/callback',[BillingController::class,'callback'])->name('subscription.callback');
+  Route::middleware('subscribed')->group(function(){
+   Route::get('/merchant',[DashboardController::class,'merchantHome']);Route::post('/merchant/products',[DashboardController::class,'productCreate']);Route::post('/merchant/products/{id}',[DashboardController::class,'productUpdate']);Route::post('/merchant/products/{id}/delete',[DashboardController::class,'productDelete']);Route::post('/merchant/settings',[DashboardController::class,'settings']);Route::get('/merchant/orders/{id}',[DashboardController::class,'orderShow']);Route::post('/merchant/orders/{id}/status',[DashboardController::class,'orderStatus']);
+  });
+ });
+});
+Route::get('/webhooks/whatsapp',[WebhookController::class,'verifyMeta']);
+Route::post('/webhooks/whatsapp',[WebhookController::class,'meta']);
+Route::post('/webhooks/platform',[WebhookController::class,'platform']);
+Route::get('/media/{path}',[WebhookController::class,'media'])->where('path','.*');
+Route::get('/download/{token}',[WebhookController::class,'download']);

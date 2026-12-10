@@ -1,0 +1,232 @@
+# SabiCart — Production Go-Live Checklist
+
+This build runs in **live mode**. The code already requires a Paystack **live** secret key
+(`sk_live_…`), verifies live (`domain === 'live'`) charges, and rejects test keys on the
+`/setup` page and in the platform webhook. **The code is ready; the remaining work is
+account, hosting, mail, security and legal tasks that only the operator can do.**
+
+Work top to bottom. Do **not** accept a live payment until every item in sections A–L is
+checked and the staged verification in section K passes.
+
+---
+
+## cPanel deployment walkthrough (exact steps)
+
+Follow this first if you are deploying on cPanel/shared hosting. It maps to sections A–C and G.
+
+1. **Upload the app outside the web root.** In **File Manager**, upload the whole `saas-php`
+   folder **including `vendor/`** to `/home/CPANEL_USER/saas-php` (zip it first, upload, then
+   **Extract**). Do **not** put it inside `public_html`. Building `vendor/` on the host is often
+   impossible on shared hosting — the safest path is to run
+   `composer install --no-dev --optimize-autoloader` on your own machine and upload `vendor/` too.
+2. **Point a domain/subdomain at `public/`.** cPanel → **Domains** → create your
+   domain/subdomain and set its **Document Root** to `/home/CPANEL_USER/saas-php/public`.
+   (For a subdomain cPanel defaults to `public_html/sub` — change it.)
+3. **Select PHP 8.4.** cPanel → **MultiPHP Manager** (or **Select PHP Version**) → choose **8.4**
+   for your domain. In **Extensions**, enable `pdo_mysql`, `openssl`, `curl`, `mbstring`,
+   `fileinfo`, `tokenizer`, `xml`, `json`, `zip`. The **CLI** PHP used by the cron job must also
+   be 8.4 (set it in MultiPHP Manager / PHP Selector for the account).
+4. **Create the database.** cPanel → **MySQL Databases** → create a DB and a user, then **Add
+   User To Database** with **ALL PRIVILEGES**. cPanel prefixes the names, e.g. DB
+   `cpuser_sabicart`, user `cpuser_sabi`. Save the password.
+5. **Create `.env`.** In File Manager turn on **Show Hidden Files**. Copy `.env.example` to
+   `.env` and edit at least: `APP_URL=https://your-domain`, `DB_DATABASE=cpuser_sabicart`,
+   `DB_USERNAME=cpuser_sabi`, `DB_PASSWORD=…`, `APP_ENV=production`, `APP_DEBUG=false`,
+   `SESSION_SECURE_COOKIE=true`, `SESSION_ENCRYPT=true`. Set file permissions to **600**.
+6. **Generate `APP_KEY` and create the tables — automatic.** You do **not** need Terminal/SSH.
+   The first time you open `/setup` the app writes `APP_KEY` to `.env` and runs the database
+   migrations by itself. It also creates `.env` from `.env.example` if the file is missing.
+   (If you *do* have Terminal and prefer the manual route, `php artisan key:generate` and
+   `php artisan migrate --force` are optional — the browser flow does the same thing.)
+   After the first page load, **back up the `APP_KEY` value now in `.env`** in a secrets vault.
+7. **Permissions.** `storage/` and `bootstrap/cache/` writable (dirs **755**, files **644**).
+8. **Force HTTPS.** cPanel → **SSL/TLS Status** → **Run AutoSSL**, then enable
+   **Force HTTPS Redirect** for the domain (cPanel → Domains).
+9. **Open the setup page.** Visit `https://your-domain/setup` (works only until the first admin
+   exists) and enter your **live** Paystack and Meta credentials.
+10. **Add the cron job.** cPanel → **Cron Jobs** → every minute:
+    `/usr/local/bin/php /home/CPANEL_USER/saas-php/artisan schedule:run >> /dev/null 2>&1`
+    (if `/usr/local/bin/php` is the wrong version, use the 8.4 binary, typically
+    `/opt/cpanel/ea-php84/root/usr/bin/php`).
+11. **Confirm isolation.** From the internet, `https://your-domain/.env`, a file under
+    `storage/`, and `/vendor/…` must all return **404/403** — not downloadable.
+
+> cPanel notes: DB/user names are always prefixed with your cPanel account name; keep `vendor/`
+> inside the uploaded folder since the document root is `public/`; never link
+> `public/storage` into the private `storage/` directory.
+
+---
+
+## A. Hosting, domain and TLS
+
+- [ ] Choose cPanel-style hosting with **PHP 8.4+**, PDO MySQL, OpenSSL, cURL, mbstring,
+      fileinfo, tokenizer, XML, JSON, zip, and cPanel Cron Jobs. Verify both the **web** PHP
+      version and the **CLI** PHP version (`php -v`) — they can differ.
+- [ ] Point a dedicated domain or subdomain's **document root to the app's `public/`
+      directory**. Never point it at the project root.
+- [ ] Install a valid TLS certificate and force HTTPS (redirect all `http://` to `https://`).
+- [ ] Confirm the server can make **outbound HTTPS** requests to `api.paystack.co` and
+      `graph.facebook.com`.
+- [ ] Make `storage/` and `bootstrap/cache/` writable by the web user.
+- [ ] Confirm `.env`, `storage/`, `vendor/`, `database/` and uploaded files are **outside** the
+      web root; there is no symlink from `public/` into private storage.
+- [ ] From the public internet, verify `.env` and a sample private file return **404/403**.
+
+## B. Application environment and hardening (`.env`)
+
+- [ ] Copy `.env.example` to `.env` and fill in `APP_URL`, DB credentials and mail settings.
+- [ ] Set and confirm:
+      `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://your-domain`,
+      `SESSION_ENCRYPT=true`, `SESSION_SECURE_COOKIE=true`, `SESSION_DRIVER=database`,
+      `CACHE_STORE=database`, `QUEUE_CONNECTION=database`,
+      `LOG_CHANNEL=single`, `LOG_LEVEL=warning`, `FILESYSTEM_DISK=local`.
+- [ ] `APP_KEY` is generated automatically on the first page load; **back it up** from `.env`
+      into a secrets vault. Changing/losing `APP_KEY` makes encrypted provider credentials and
+      download links unreadable.
+- [ ] Confirm `.env` is not world-readable and is excluded from version control and any web
+      server static serving.
+- [ ] Confirm there is no leftover `PAYSTACK_PLATFORM_TEST_KEY` and no duplicate `MAIL_MAILER`
+      keys.
+- [ ] Build `vendor/` on your own machine with `composer install --no-dev --optimize-autoloader`
+      and upload it (no Composer needed on the host). If you *do* have Terminal, clear caches with
+      `php artisan config:clear && php artisan route:clear && php artisan view:clear`.
+- [ ] Migrations run automatically on the first `/setup` load — no command required. If you ever
+      drop the database, delete `storage/framework/installed` so the tables are recreated on the
+      next request.
+- [ ] Set `POLICY_PREVIEW=true` and the `POLICY_*` values (operator, contact email, address,
+      jurisdiction, updated date) so the Privacy, Terms and Data Deletion pages are public and
+      ready for Meta app review.
+
+## C. Database
+
+- [ ] Create a dedicated MySQL 8 / MariaDB database and a least-privilege user (no `DROP`/`GRANT`
+      after setup if your flow allows).
+- [ ] Use InnoDB and confirm a working `utf8mb4` collation.
+- [ ] Verify the migration created the cache, sessions, jobs and store/platform tables.
+- [ ] Confirm the DB user in `.env` matches and the app boots without a DB error.
+
+## D. Paystack (live)
+
+- [ ] Complete Paystack business/KYC activation so **live** mode is enabled.
+- [ ] Create a **live** secret key (`sk_live_…`) and set it as
+      `PAYSTACK_PLATFORM_SECRET_KEY` (via `/setup` or `.env`).
+- [ ] In the Paystack dashboard, add the live **webhook URL**
+      `https://YOUR-DOMAIN/webhooks/platform`.
+- [ ] Set `PAYSTACK_PLATFORM_WEBHOOK_SECRET` to the signing secret (`whsec_…`) if Paystack
+      issues one. The app accepts the current `Paystack-Signature` header (HMAC-SHA512 over
+      `time.body`, 300s tolerance) and falls back to the legacy `x-paystack-signature`
+      (HMAC over the body with the live key).
+- [ ] Create the live **plans** (monthly, 3-month, 6-month, yearly). In the admin dashboard
+      add each plan using the **exact live plan code**, currency and amount in subunits.
+      Paystack charges the plan price, so a mismatch between the code and the dashboard amount
+      fails verification.
+- [ ] Decide and document how you will **settle merchant balances** (the running "Balance owed"
+      is the total of a store's paid orders; payouts are offline — there is no automatic split).
+- [ ] Confirm the single live key collects **both** subscriptions and customer orders.
+
+## E. Meta / WhatsApp
+
+- [ ] Create a Meta Business app and complete **business verification**.
+- [ ] Add the WhatsApp product and obtain `META_APP_SECRET`, and choose a long random
+      `META_VERIFY_TOKEN`. Set `META_API_VERSION` (e.g. `v24.0`).
+- [ ] In the Meta app configure the callback `https://YOUR-DOMAIN/webhooks/whatsapp`, enter the
+      verify token, and subscribe to the **`messages`** field.
+- [ ] For **each merchant store**, obtain its WhatsApp phone-number ID and an app-authorized
+      access token, and subscribe/authorize that WABA to the app. Use a phone number/sender that
+      is **not** already registered to another app.
+- [ ] (Optional) To also deliver merchant activation codes via WhatsApp, set
+      `PLATFORM_WHATSAPP_PHONE_ID` and `PLATFORM_WHATSAPP_TOKEN` to a platform-owned sender
+      authorized to this app. If left blank, codes are emailed only.
+- [ ] (Optional) For the product **carousel**, create the approved marketing carousel template on
+      **each merchant WABA** with the same name and language, then set `META_CAROUSEL_TEMPLATE`,
+      `META_CAROUSEL_LANGUAGE` and `META_CAROUSEL_CARDS` (see `docs/carousel-template.md`). Confirm
+      a card tap adds the right product and that products without images show the placeholder.
+- [ ] Confirm opt-in, message templates and the 24-hour customer-service window rules; the app
+      uses a conservative 23-hour window before marking free-form messages expired.
+- [ ] Send a test inbound message and confirm it lands in `webhook_events` and is processed.
+
+## F. Outbound mail
+
+- [ ] Configure a real SMTP provider (host, port, username, password, from address) in `.env`.
+- [ ] Set `MAIL_FROM_ADDRESS` to a domain you control and publish **SPF, DKIM and DMARC**.
+- [ ] Send a live test of each transactional email: activation code, welcome email, and the
+      7/3/1-day renewal reminders.
+
+## G. Scheduler and worker
+
+- [ ] Add the cPanel cron job to run **every minute** (substitute your real PHP CLI and path):
+      `* * * * * /usr/local/bin/php /home/CPANEL_USER/path/to/saas-php/artisan schedule:run >> /dev/null 2>&1`
+- [ ] Confirm the scheduler triggers the worker that processes `webhook_events`, initializes
+      checkouts and sends outbound messages (and the daily subscription reconciliation sweep).
+- [ ] Confirm jobs do not overlap and monitor the admin **failed webhooks** list.
+- [ ] Know the worker's per-run limits (2 webhook events, 2 checkout inits, 4 outbound messages)
+      and watch for backlog on shared hosting.
+
+## H. Security hardening
+
+- [ ] Commission an **independent security and privacy review / penetration test** before launch.
+- [ ] Turn on malware scanning for uploaded digital files; note that the app does **not** scan
+      files today.
+- [ ] Confirm login throttling is in place; consider an added WAF / fail2ban at the host.
+- [ ] Restrict who can reach `/setup` and ensure it is completed promptly (it 404s once an admin
+      exists).
+- [ ] Confirm CSRF, session encryption, secure cookies and the merchant/subscription access
+      gates behave as expected over HTTPS.
+- [ ] Check the host's protections around `.env` and directory listing.
+- [ ] Remove or rotate any credentials that were ever written down in plain text.
+- [ ] Note the known limitations in `README.md` (bearer download links, no MFA, no self-service
+      password reset, no automated refunds/chargebacks) and decide compensating controls.
+
+## I. Backups, monitoring and alerting
+
+- [ ] Schedule **automated, encrypted off-site backups** of the database and private uploaded
+      files (digital goods). Test a restore.
+- [ ] Back up and store `APP_KEY` separately from the database.
+- [ ] Configure log rotation for `storage/logs` and monitor `LOG_LEVEL=warning` output.
+- [ ] Set up uptime/health monitoring for the web endpoint and the cron job.
+- [ ] Set up alerts for failed webhooks, failed outbound messages and a stalled worker.
+- [ ] Define refund / cancellation / chargeback and pending-order reconciliation runbooks
+      (Paystack refunds and subscription cancellation are **manual**).
+
+## J. Legal and policy
+
+- [ ] Review the published **Privacy Policy** (`/privacy`), **Terms of Service** (`/terms`) and
+      **Data Deletion Instructions** (`/data-deletion`); confirm the `POLICY_OPERATOR`, address and
+      `POLICY_CONTACT_EMAIL` values are correct, and obtain legal review before relying on them.
+- [ ] Operate the data-deletion process the instructions describe (the app has no self-service
+      deletion tool yet).
+- [ ] Confirm merchant agreements, settlement terms and tax handling with a professional.
+
+## K. Staged go-live verification (with live keys, low stakes)
+
+- [ ] Create the **first real store** and complete the full owner flow: activation code →
+      change password → choose a plan → pay → dashboard unlocks.
+- [ ] Confirm Paystack receives the charge in the **live** account and the platform webhook is
+      verified (check the dashboard's subscription revenue and the store's Access = active).
+- [ ] With a real, opted-in phone, run the shopper flow end to end: MENU → add digital and
+      physical items → CART → CHECKOUT → pickup/delivery → pay → confirm order status and the
+      digital download only after verified payment.
+- [ ] Replay the webhook and confirm no duplicate activation or fulfillment.
+- [ ] Verify a second store cannot see the first store's products/orders (tenant isolation).
+- [ ] Cancel or let a subscription lapse and confirm new sales stop and access re-locks; then
+      confirm the renewal path restores access.
+- [ ] Confirm the merchant "Balance owed" and the admin "Subscription revenue" both update.
+
+## L. Rollback and incident plan
+
+- [ ] Record the exact deploy steps and the previous working revision.
+- [ ] Keep a database snapshot from just before go-live.
+- [ ] Know how to disable checkout quickly (e.g. put the store into the admin-suspended/pending
+      state) if payment or messaging breaks.
+- [ ] Document who to contact at Paystack/Meta for account issues.
+
+---
+
+### Post-launch, first 30 days
+
+- [ ] Watch failed webhooks, failed outbound messages and cron health daily.
+- [ ] Reconcile the platform Paystack balance against recorded subscription revenue and merchant
+      balances weekly.
+- [ ] Settle merchant balances on your agreed schedule and keep a record.
+- [ ] Review logs for errors and abuse; tune rate limits and worker batch sizes.
+- [ ] Re-test the full flow after any code change and re-run `php artisan test`.

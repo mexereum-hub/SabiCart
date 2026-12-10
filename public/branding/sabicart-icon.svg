@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img"><title>SabiCart app icon</title><rect x="0" y="0" width="512" height="512" rx="118" fill="#096B52"/>
+<path d="M144 203C144 184 159 169 178 169H334C353 169 368 184 368 203V307C368 326 353 341 334 341H224L164 379L178 341C159 341 144 326 144 307Z" fill="#F5FFF9"/>
+<path d="M206 174V155C206 127 228 106 256 106S306 127 306 155V174" fill="none" stroke="#F5FFF9" stroke-width="20" stroke-linecap="round"/>
+<path d="M202 246H310M202 280H277" stroke="#096B52" stroke-width="17" stroke-linecap="round"/></svg>
