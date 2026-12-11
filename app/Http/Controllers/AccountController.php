@@ -32,15 +32,18 @@ class AccountController extends Controller {
   $secret=$r->session()->get('mfa_pending_secret');
   abort_unless($secret,404);
   $v=$r->validate(['code'=>'required|digits:6']);
-  if(Totp::verify($secret,$v['code'])===null)return back()->withErrors(['code'=>'That code did not match. Check your authenticator app and try again.']);
+  $step=Totp::verify($secret,$v['code']);
+  if($step===null)return back()->withErrors(['code'=>'That code did not match. Check your authenticator app and try again.']);
   $codes=Mfa::backupCodes();
   DB::table('users')->where('id',$u->id)->update([
    'mfa_secret'=>Crypt::encryptString($secret),
-   'mfa_enabled_at'=>now(),'mfa_last_step'=>null,
+   'mfa_enabled_at'=>now(),'mfa_last_step'=>$step,
    'mfa_backup_codes'=>json_encode(Mfa::backupCodeHashes($codes)),
    'updated_at'=>now(),
   ]);
   $r->session()->forget('mfa_pending_secret');
+  // The user just proved possession of the authenticator, so this session may pass the MFA gate.
+  $r->session()->put('mfa_passed',true);
   DB::table('audit_logs')->insert(['actor_id'=>$u->id,'store_id'=>$u->store_id,'action'=>'account.mfa_enabled','created_at'=>now(),'updated_at'=>now()]);
   return redirect('/account')->with('message','Two-factor authentication enabled. Save your backup codes now — they are shown only once.')->with('mfa_backup_codes',$codes);
  }

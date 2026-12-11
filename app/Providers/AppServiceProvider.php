@@ -22,6 +22,9 @@ class AppServiceProvider extends ServiceProvider {
  }
 
  public function boot(): void {
+  $this->app->make('session')->extend('file',function($app){
+   return new \App\Session\PhpCompatibleFileSessionHandler($app['files'],$app['config']['session.files'],$app['config']['session.lifetime']);
+  });
   if($this->app->runningInConsole())return;
   $marker=$this->app->storagePath('framework/installed');
   if(is_file($marker))return;
