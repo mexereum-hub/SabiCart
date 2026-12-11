@@ -18,7 +18,7 @@
  @if($order)
   <div class="notice" role="status">
    <strong>{{ $store->name }}</strong><br>
-   Order {{ $order->reference }} · {{ $order->currency }} {{ number_format($order->amount / 100, 2) }}
+   Order {{ $order->reference }} · {{ \App\Services\Money::format((int)$order->amount,$order->currency) }}
   </div>
   <p>Payment: <span class="badge">{{ $order->payment_status }}</span> · Fulfillment: <span class="badge">{{ $order->fulfillment_status }}</span></p>
   @if($order->payment_status === 'cancelled')
@@ -31,7 +31,7 @@
   <h2>Items</h2>
   <div class="compact-list">
    @forelse($items as $item)
-    <div><span><strong>{{ $item['name'] }}</strong><small>{{ $item['type'] }} · Qty {{ $item['quantity'] }}</small></span><span>{{ $order->currency }} {{ number_format($item['price'] * $item['quantity'] / 100, 2) }}</span></div>
+    <div><span><strong>{{ $item['name'] }}</strong><small>{{ $item['type'] }} · Qty {{ $item['quantity'] }}</small></span><span>{{ \App\Services\Money::format((int)($item['price']*$item['quantity']),$order->currency) }}</span></div>
    @empty
     <p class="muted">Item details are not available for this order. Message the store for a breakdown.</p>
    @endforelse
