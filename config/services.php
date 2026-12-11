@@ -37,6 +37,14 @@ return [
         ],
     ],
 
+    // Worker batch sizes per store:work run — keep small on shared hosting,
+    // raise via env if the queues start backing up (see /admin/health).
+    'worker' => [
+        'webhook_batch' => env('WORKER_WEBHOOK_BATCH', 2),
+        'checkout_batch' => env('WORKER_CHECKOUT_BATCH', 2),
+        'message_batch' => env('WORKER_MESSAGE_BATCH', 4),
+    ],
+
     // Merchant upload malware scanning: off | best_effort | strict.
     'malware' => [
         'mode' => env('UPLOAD_SCAN_MODE', 'best_effort'),

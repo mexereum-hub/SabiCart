@@ -7,10 +7,17 @@ use RuntimeException;
 
 class Paystack
 {
+    // Live keys are always allowed; test keys only when APP_ENV=local so a
+    // test key can never process real money if it leaks onto the server.
+    public static function keyAllowed(?string $key): bool
+    {
+        return (bool) $key && (str_starts_with($key, 'sk_live_') || (config('app.env') === 'local' && str_starts_with($key, 'sk_test_')));
+    }
+
     public static function key(?string $key): string
     {
-        if (! $key || ! str_starts_with($key, 'sk_live_')) {
-            throw new RuntimeException('A Paystack LIVE secret key is required.');
+        if (! self::keyAllowed($key)) {
+            throw new RuntimeException('A Paystack LIVE secret key is required (test keys work only when APP_ENV=local).');
         }
 
 return $key;

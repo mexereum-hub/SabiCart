@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -15,16 +16,21 @@ class Worker
 {
     public function run(): void
     {
-        foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit(2)->get() as $event) {
+        $webhookBatch = max(1, min(100, (int) config('services.worker.webhook_batch', 2)));
+        $checkoutBatch = max(1, min(100, (int) config('services.worker.checkout_batch', 2)));
+        $messageBatch = max(1, min(100, (int) config('services.worker.message_batch', 4)));
+        $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0];
+        foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit($webhookBatch)->get() as $event) {
             try {
                 $this->event($event);
                 DB::table('webhook_events')->where('id', $event->id)->update(['status' => 'done', 'updated_at' => now()]);
+                $stats['webhooks_done']++;
             } catch (\Throwable $e) {
                 $attempts = $event->attempts + 1;
                 DB::table('webhook_events')->where('id', $event->id)->update(['attempts' => $attempts, 'status' => $attempts >= 10 ? 'failed' : 'pending', 'last_error' => mb_substr(get_class($e).': '.$e->getMessage(), 0, 500), 'updated_at' => now()]);
             }
         }
-        foreach (DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->where(fn ($q) => $q->whereNull('checkout_last_attempt')->orWhere('checkout_last_attempt', '<', now()->subMinutes(1)))->orderBy('id')->limit(2)->get() as $order) {
+        foreach (DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->where(fn ($q) => $q->whereNull('checkout_last_attempt')->orWhere('checkout_last_attempt', '<', now()->subMinutes(1)))->orderBy('id')->limit($checkoutBatch)->get() as $order) {
             try {
                 $key = Paystack::key(config('services.paystack.platform_key'));
                 DB::table('store_orders')->where('id', $order->id)->update(['checkout_attempts' => $order->checkout_attempts + 1, 'checkout_last_attempt' => now(), 'updated_at' => now()]);
@@ -33,6 +39,7 @@ class Worker
                 DB::transaction(function () use ($order, $url) {
                     $updated = DB::table('store_orders')->where('id', $order->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
                     if ($updated) {
+                        $stats['checkouts_initialized']++;
                         DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Pay via Paystack: '.$url."\nOrder ".$order->reference.'. Payment must be verified before fulfillment.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
                     }
                 });
@@ -40,11 +47,12 @@ class Worker
                 logger()->warning('checkout_initialization_failed', ['reference' => $order->reference, 'error' => get_class($e)]);
             }
         }
-        foreach (DB::table('outbound_messages')->where('status', 'pending')->orderBy('id')->limit(4)->get() as $msg) {
+        foreach (DB::table('outbound_messages')->where('status', 'pending')->orderBy('id')->limit($messageBatch)->get() as $msg) {
             $s = DB::table('stores')->where('id', $msg->store_id)->first();
             $conv = DB::table('conversations')->where('store_id', $msg->store_id)->where('phone', $msg->phone)->first();
             if (! $conv || Carbon::parse($conv->last_message_at)->lt(now()->subHours(23))) {
                 DB::table('outbound_messages')->where('id', $msg->id)->update(['status' => 'expired', 'updated_at' => now()]);
+                $stats['messages_expired']++;
 
                 continue;
             }try {
@@ -56,6 +64,7 @@ class Worker
                 }$payload = json_decode($msg->payload, true, flags: JSON_THROW_ON_ERROR);
                 Http::withToken(Crypt::decryptString($s->whatsapp_token))->timeout(12)->post('https://graph.facebook.com/'.$version.'/'.$s->phone_number_id.'/messages', array_merge(['messaging_product' => 'whatsapp', 'recipient_type' => 'individual', 'to' => $msg->phone], $payload))->throw();
                 DB::table('outbound_messages')->where('id', $msg->id)->update(['status' => 'sent', 'updated_at' => now()]);
+                $stats['messages_sent']++;
             } catch (\Throwable $e) {
                 $n = $msg->attempts + 1;
                 DB::table('outbound_messages')->where('id', $msg->id)->update(['attempts' => $n, 'status' => $n >= 10 ? 'failed' : 'pending', 'updated_at' => now()]);
@@ -64,6 +73,12 @@ class Worker
         DB::table('subscriptions')->where('status', 'active')->where('cancel_at_period_end', 1)->where('paid_until', '<=', now())->update(['status' => 'cancelled', 'updated_at' => now()]);
         DB::table('subscriptions')->where('status', 'active')->where('paid_until', '<=', now())->update(['status' => 'past_due', 'updated_at' => now()]);
         DB::table('stores')->where('status', 'pending')->whereIn('id', DB::table('subscriptions')->where('status', 'active')->where('paid_until', '>', now())->select('store_id'))->update(['status' => 'active', 'updated_at' => now()]);
+        $stats['backlog'] = [
+            'webhooks' => DB::table('webhook_events')->where('status', 'pending')->count(),
+            'checkouts' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->count(),
+            'messages' => DB::table('outbound_messages')->where('status', 'pending')->count(),
+        ];
+        Cache::put('worker:last_stats', json_encode($stats + ['at' => now()->toIso8601String()], JSON_THROW_ON_ERROR));
     }
 
     public function event(object $event): void

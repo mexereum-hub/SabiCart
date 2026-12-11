@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\EnvFile;
+use App\Services\Paystack;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
@@ -42,8 +43,8 @@ class SetupController extends Controller
         $this->reachable();
         $v = $r->validate(['name' => 'required|string|max:100', 'email' => 'required|email|max:190|unique:users,email', 'password' => 'required|string|min:12|max:128|confirmed', 'paystack_key' => 'nullable|string|max:255', 'paystack_webhook_secret' => 'nullable|string|max:255', 'meta_app_secret' => 'nullable|string|max:255', 'meta_verify_token' => 'nullable|string|max:255', 'meta_version' => 'nullable|string|max:20']);
         $key = trim((string) ($v['paystack_key'] ?? ''));
-        if ($key !== '' && ! str_starts_with($key, 'sk_live_')) {
-            return back()->withErrors(['paystack_key' => 'A Paystack LIVE secret key must start with sk_live_.'])->withInput();
+        if ($key !== '' && ! Paystack::keyAllowed($key)) {
+            return back()->withErrors(['paystack_key' => 'A Paystack LIVE secret key must start with sk_live_ (sk_test_ keys only work when APP_ENV=local).'])->withInput();
         }
         $map = ['paystack_key' => 'PAYSTACK_PLATFORM_SECRET_KEY', 'paystack_webhook_secret' => 'PAYSTACK_PLATFORM_WEBHOOK_SECRET', 'meta_app_secret' => 'META_APP_SECRET', 'meta_verify_token' => 'META_VERIFY_TOKEN', 'meta_version' => 'META_API_VERSION'];
         $settings = [];

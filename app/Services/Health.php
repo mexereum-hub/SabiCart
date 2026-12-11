@@ -16,6 +16,7 @@ class Health {
   return [
    'generated_at' => now()->toDateTimeString(),
    'worker_last_run' => $lastRun,
+   'worker_last_stats' => json_decode((string) (Cache::get('worker:last_stats') ?: 'null'), true),
    'worker_stale' => ! $lastRun || Carbon::parse($lastRun)->lt(now()->subMinutes(10)),
    'webhook_pending' => (clone $pendingWebhook)->count(),
    'webhook_failed' => (clone $failedWebhook)->count(),

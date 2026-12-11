@@ -47,7 +47,7 @@ class WebhookController extends Controller
         $raw = $r->getContent();
         abort_if(strlen($raw) > 1048576, 413);
         $key = config('services.paystack.platform_key');
-        abort_unless($key && str_starts_with($key, 'sk_live_') && Paystack::valid($raw, $r->header('Paystack-Signature'), $r->header('x-paystack-signature'), config('services.paystack.platform_webhook_secret'), $key), 403);
+        abort_unless($key && Paystack::keyAllowed($key) && Paystack::valid($raw, $r->header('Paystack-Signature'), $r->header('x-paystack-signature'), config('services.paystack.platform_webhook_secret'), $key), 403);
 
         return $this->record('platform', null, $raw);
     }

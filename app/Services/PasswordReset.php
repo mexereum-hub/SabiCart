@@ -58,7 +58,7 @@ class PasswordReset
                 $m->to($email)->subject('Your SabiCart password reset code');
             });
         } catch (\Throwable $e) {
-            Log::warning('Password reset email failed', ['error' => $e->getMessage()]);
+            Log::warning('password_reset_email_failed', ['error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
         }
     }
 
@@ -77,7 +77,7 @@ class PasswordReset
                 'messaging_product' => 'whatsapp', 'to' => $phone, 'type' => 'text', 'text' => ['body' => $text],
             ]);
         } catch (\Throwable $e) {
-            Log::warning('Password reset WhatsApp failed', ['error' => $e->getMessage()]);
+            Log::warning('password_reset_whatsapp_failed', ['error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
         }
     }
 
