@@ -5,6 +5,7 @@ use App\Services\Paystack;
 use App\Services\StoreContact;
 use App\Services\Worker;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -19,7 +20,14 @@ class WebhookController extends Controller {
  private function paidOrder(array $grant): object {$order=DB::table('store_orders')->where('id',$grant['order'])->where('store_id',$grant['store'])->where('payment_status','paid')->first();abort_unless($order,404);return $order;}
  private function filePath(array $grant,object $order): array {$item=collect(OrderItems::for($order))->first(fn($x)=>$x['id']===$grant['product']&&$x['type']==='digital');$path=$item['file_path']??'';abort_unless($path&&str_starts_with($path,'digital/'.$grant['store'].'/')&&Storage::disk('local')->exists($path),404);return [$path,basename($path)];}
  public function downloadForm(string $token){$grant=$this->grant($token);$order=$this->paidOrder($grant);$this->filePath($grant,$order);return view('download',['token'=>$token]);}
- public function downloadVerify(Request $r,string $token){$grant=$this->grant($token);$order=$this->paidOrder($grant);[$path,$name]=$this->filePath($grant,$order);$v=$r->validate(['contact'=>'required|string|max:190']);$input=trim($v['contact']);$emailOk=$order->email!==null&&$order->email!==''&&hash_equals(strtolower((string)$order->email),strtolower($input));$digits=preg_replace('/\D+/','',$input);$phoneOk=strlen($digits)>=6&&strlen($digits)<=20&&hash_equals(preg_replace('/\D+/','',(string)$order->phone),$digits);if(!$emailOk&&!$phoneOk)return back()->withErrors(['contact'=>'That does not match the email or WhatsApp number on this order.'])->withInput();return Storage::disk('local')->download($path,$name,['Content-Type'=>'application/octet-stream','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff','Referrer-Policy'=>'no-referrer']);}
+ public function downloadVerify(Request $r,string $token){$grant=$this->grant($token);$order=$this->paidOrder($grant);[$path,$name]=$this->filePath($grant,$order);$v=$r->validate(['contact'=>'required|string|max:190']);$input=trim($v['contact']);$emailOk=$order->email!==null&&$order->email!==''&&hash_equals(strtolower((string)$order->email),strtolower($input));$digits=preg_replace('/\D+/','',$input);$phoneOk=strlen($digits)>=6&&strlen($digits)<=20&&hash_equals(preg_replace('/\D+/','',(string)$order->phone),$digits);if(!$emailOk&&!$phoneOk){
+  // Count failed contact guesses per token (hashed — tokens are bearer credentials).
+  $key='download-miss:'.hash('sha256',$token);
+  $misses=(int)Cache::get($key,0);
+  if($misses>=8)return back()->withErrors(['contact'=>'Too many attempts. Please wait a few minutes and try again.'])->withInput();
+  Cache::put($key,$misses+1,now()->addSeconds(900));
+  return back()->withErrors(['contact'=>'That does not match the email or WhatsApp number on this order.'])->withInput();
+ }return Storage::disk('local')->download($path,$name,['Content-Type'=>'application/octet-stream','Cache-Control'=>'private, no-store','X-Content-Type-Options'=>'nosniff','Referrer-Policy'=>'no-referrer']);}
  public function checkoutReturn(Request $r){
   $ref=mb_substr((string)$r->query('reference',$r->query('trxref','')),0,64);
   $order=$ref!==''?DB::table('store_orders')->where('reference',$ref)->first():null;

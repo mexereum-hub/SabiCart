@@ -5,11 +5,17 @@ use App\Services\OrderItems;
 use App\Services\StoreContact;
 use App\Services\Worker;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 // Public order lookup for shoppers. Orders are addressed by an unguessable reference
 // (ord + 30 random characters), so no login is needed and nothing is enumerable.
+// Well-formed references that miss are counted per reference: after enough misses
+// the reference is refused for a while, slowing anyone probing specific numbers.
 class TrackingController extends Controller {
+ private const MISS_LIMIT=8;
+ private const MISS_WINDOW=900; // seconds
+
  public function show(Request $r){
   $input=mb_substr(trim((string)$r->query('reference','')),0,120);
   $order=null;$store=null;$items=[];$note=null;$wa=null;
@@ -18,8 +24,17 @@ class TrackingController extends Controller {
    if($ref===null){
     $note='That does not look like an order number. It starts with ORD and is 33 characters long.';
    }else{
-    $order=DB::table('store_orders')->where('reference',$ref)->first();
-    if(!$order)$note='We could not find that order. Check the number on your payment receipt and try again.';
+    $key='track-miss:'.$ref;
+    $misses=(int)Cache::get($key,0);
+    if($misses>=self::MISS_LIMIT){
+     $note='Too many attempts for this order number. Please wait a few minutes and try again, or message the store on WhatsApp.';
+    }else{
+     $order=DB::table('store_orders')->where('reference',$ref)->first();
+     if(!$order){
+      Cache::put($key,$misses+1,now()->addSeconds(self::MISS_WINDOW));
+      $note='We could not find that order. Check the number on your payment receipt and try again.';
+     }
+    }
    }
   }
   if($order){
