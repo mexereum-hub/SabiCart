@@ -270,6 +270,12 @@ exists) → `php artisan migrate --force` → `php artisan optimize:clear`.
 
 Notes:
 
+- cPanel appends its own PHP handler to `public/.htaccess` (`# php -- BEGIN cPanel-generated
+  handler`). Because that block is host-specific but the file is tracked, a host that has it
+  should run `git update-index --skip-worktree public/.htaccess` once, so git ignores the local
+  difference and deploys are not blocked by it. If a future commit changes `.htaccess`, git will
+  refuse the merge; clear the flag (`git update-index --no-skip-worktree public/.htaccess`),
+  deploy, then re-append the cPanel block and set the flag again.
 - New migrations are applied on deploy (the app only auto-migrates on first install).
 - If a deploy logs `refusing to deploy because these tracked files have local changes`, do not
   reach for `FORCE=1` first. Read the listed files: a real edit made on the server should be
