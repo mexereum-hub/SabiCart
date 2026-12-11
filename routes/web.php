@@ -11,7 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/',fn()=>redirect()->route('login'));
+Route::get('/',function(){if(!Auth::check())return redirect()->route('login');return redirect(Auth::user()->role==='superadmin'?'/admin':'/merchant');});
 Route::get('/privacy', fn () => view('policies.privacy'));
 
 foreach (['terms' => 'terms', 'data-deletion' => 'data-deletion'] as $path => $page) {
