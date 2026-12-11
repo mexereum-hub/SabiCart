@@ -182,8 +182,12 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
       gates behave as expected over HTTPS.
 - [ ] Check the host's protections around `.env` and directory listing.
 - [ ] Remove or rotate any credentials that were ever written down in plain text.
-- [ ] Note the known limitations in `README.md` (bearer download links, no MFA, no self-service
-      password reset, no automated refunds/chargebacks) and decide compensating controls.
+- [ ] Enable TOTP two-factor authentication for every administrator and merchant account
+      (Account security → Set up two-factor authentication), and confirm each can sign in
+      through `/mfa` and use a backup code. MFA is opt-in; require it for admins at minimum.
+- [ ] Note the known limitations in `README.md` (verified download links, opt-in MFA,
+      email/WhatsApp code password reset, no automated refunds/chargebacks) and decide
+      compensating controls.
 
 ## I. Backups, monitoring and alerting
 

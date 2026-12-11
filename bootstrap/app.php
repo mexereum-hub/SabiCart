@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'activated' => \App\Http\Middleware\EnsureActivated::class,
             'subscribed' => \App\Http\Middleware\EnsureSubscribed::class,
+            'mfa' => \App\Http\Middleware\EnsureMfa::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

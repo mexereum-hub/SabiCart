@@ -37,4 +37,11 @@ return [
         ],
     ],
 
+    // Merchant upload malware scanning: off | best_effort | strict.
+    'malware' => [
+        'mode' => env('UPLOAD_SCAN_MODE', 'best_effort'),
+        'clamav_path' => env('CLAMSCAN_PATH', 'clamscan'),
+        'command' => env('UPLOAD_SCAN_COMMAND'),
+    ],
+
 ];
