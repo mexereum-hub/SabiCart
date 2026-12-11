@@ -1,5 +1,8 @@
 <?php
 
+use App\Http\Middleware\EnsureActivated;
+use App\Http\Middleware\EnsureMfa;
+use App\Http\Middleware\EnsureSubscribed;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -13,9 +16,9 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->validateCsrfTokens(except: ['webhooks/whatsapp', 'webhooks/platform']);
         $middleware->alias([
-            'activated' => \App\Http\Middleware\EnsureActivated::class,
-            'subscribed' => \App\Http\Middleware\EnsureSubscribed::class,
-            'mfa' => \App\Http\Middleware\EnsureMfa::class,
+            'activated' => EnsureActivated::class,
+            'subscribed' => EnsureSubscribed::class,
+            'mfa' => EnsureMfa::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
