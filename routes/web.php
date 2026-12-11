@@ -1,56 +1,120 @@
 <?php
 
-use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\BillingController;
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\ActivationController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MfaController;
 use App\Http\Controllers\ResetController;
 use App\Http\Controllers\SetupController;
-use App\Http\Controllers\WebhookController;
 use App\Http\Controllers\TrackingController;
+use App\Http\Controllers\WebhookController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/',function(){if(!Auth::check())return redirect()->route('login');return redirect(Auth::user()->role==='superadmin'?'/admin':'/merchant');});
+Route::get('/', function () {
+    if (! Auth::check()) {
+        return redirect()->route('login');
+    }
+
+return redirect(Auth::user()->role === 'superadmin' ? '/admin' : '/merchant');
+});
 Route::get('/privacy', fn () => view('policies.privacy'));
 
 foreach (['terms' => 'terms', 'data-deletion' => 'data-deletion'] as $path => $page) {
- Route::get('/'.$path, function () use ($page) {
-  abort_unless(config('policies.preview'), 404);
-  return view('policies.'.$page);
- });
+    Route::get('/'.$path, function () use ($page) {
+        abort_unless(config('policies.preview'), 404);
+
+        return view('policies.'.$page);
+    });
 }
-Route::get('/setup',[SetupController::class,'form']);
-Route::post('/setup',[SetupController::class,'save'])->middleware('throttle:5,1');
-Route::get('/login',fn()=>view('login'))->name('login')->middleware('guest');
-Route::post('/login',function(Request $r){$v=$r->validate(['email'=>'required|email','password'=>'required|string']);if(!Auth::attempt(['email'=>strtolower($v['email']),'password'=>$v['password'],'enabled'=>true]))return back()->withErrors(['email'=>'Invalid credentials.'])->onlyInput('email');$r->session()->regenerate();return redirect($r->user()->role==='superadmin'?'/admin':'/merchant');})->middleware(['guest','throttle:5,1']);
-Route::get('/forgot', [ResetController::class,'forgotForm'])->middleware('guest');
-Route::post('/forgot', [ResetController::class,'forgot'])->middleware(['guest','throttle:5,1']);
-Route::get('/reset', [ResetController::class,'resetForm'])->middleware('guest');
-Route::post('/reset', [ResetController::class,'reset'])->middleware(['guest','throttle:10,1']);
-Route::post('/logout',function(Request $r){Auth::logout();$r->session()->invalidate();$r->session()->regenerateToken();return redirect('/login');})->middleware('auth');
-Route::middleware('auth')->group(function(){
- Route::get('/mfa',[MfaController::class,'challenge'])->name('mfa');
- Route::post('/mfa',[MfaController::class,'verify'])->middleware('throttle:10,1');
- Route::middleware('mfa')->group(function(){
- Route::get('/account',[AccountController::class,'form']);Route::post('/account',[AccountController::class,'change'])->middleware('throttle:5,1');
- Route::get('/account/mfa/setup',[AccountController::class,'mfaSetup']);Route::post('/account/mfa/confirm',[AccountController::class,'mfaConfirm'])->middleware('throttle:10,1');Route::post('/account/mfa/disable',[AccountController::class,'mfaDisable'])->middleware('throttle:10,1');
- Route::get('/admin',[DashboardController::class,'adminHome']);Route::post('/admin/stores',[DashboardController::class,'onboard']);Route::post('/admin/stores/{id}',[DashboardController::class,'storeUpdate']);Route::post('/admin/stores/{id}/status',[DashboardController::class,'storeStatus']);Route::post('/admin/stores/{id}/activation',[DashboardController::class,'sendActivation']);Route::post('/admin/stores/{id}/subscription/cancel',[DashboardController::class,'subscriptionForceCancel']);Route::post('/admin/stores/{id}/subscription/comp',[DashboardController::class,'subscriptionComp']);Route::post('/admin/billing/{id}/verify',[DashboardController::class,'billingVerify']);Route::post('/admin/billing/{id}/fail',[DashboardController::class,'billingFail']);Route::post('/admin/plans',[DashboardController::class,'planCreate']);Route::post('/admin/plans/{id}',[DashboardController::class,'planUpdate']);Route::post('/admin/plans/{id}/status',[DashboardController::class,'planStatus']);Route::post('/admin/events/{id}/retry',[DashboardController::class,'retryEvent']);Route::post('/admin/messages/{id}/retry',[DashboardController::class,'messageRetry']);Route::get('/admin/orders',[DashboardController::class,'adminOrders']);Route::get('/admin/orders/{id}',[DashboardController::class,'adminOrderShow']);Route::post('/admin/orders/{id}/cancel',[DashboardController::class,'orderCancel']);Route::post('/admin/orders/{id}/refund',[DashboardController::class,'orderRefund']);Route::post('/admin/orders/{id}/receipt',[DashboardController::class,'orderReceiptSend']);Route::post('/admin/orders/{id}/links',[DashboardController::class,'orderLinksSend']);
- Route::get('/activate',[ActivationController::class,'form'])->name('activate');Route::post('/activate',[ActivationController::class,'verify'])->middleware('throttle:5,1');
- Route::middleware('activated')->group(function(){
-  Route::get('/merchant/subscription',[BillingController::class,'show'])->name('subscription');Route::post('/merchant/subscription',[BillingController::class,'start']);Route::get('/merchant/subscription/callback',[BillingController::class,'callback'])->name('subscription.callback');
-  Route::middleware('subscribed')->group(function(){
-   Route::get('/merchant',[DashboardController::class,'merchantHome']);Route::post('/merchant/products',[DashboardController::class,'productCreate']);Route::post('/merchant/products/import',[DashboardController::class,'productImport']);Route::get('/merchant/products/template',[DashboardController::class,'productTemplate']);Route::post('/merchant/coupons',[DashboardController::class,'couponCreate']);Route::post('/merchant/coupons/{id}/toggle',[DashboardController::class,'couponToggle']);Route::post('/merchant/coupons/{id}/delete',[DashboardController::class,'couponDelete']);Route::post('/merchant/products/{id}',[DashboardController::class,'productUpdate']);Route::post('/merchant/products/{id}/delete',[DashboardController::class,'productDelete']);Route::post('/merchant/settings',[DashboardController::class,'settings']);Route::get('/merchant/orders/{id}',[DashboardController::class,'orderShow']);Route::post('/merchant/orders/{id}/status',[DashboardController::class,'orderStatus']);Route::post('/merchant/orders/{id}/code',[DashboardController::class,'resendCode']);Route::post('/merchant/orders/{id}/notify',[DashboardController::class,'orderNotify']);Route::post('/merchant/orders/{id}/tracking',[DashboardController::class,'orderTracking']);Route::post('/merchant/orders/{id}/proof',[DashboardController::class,'orderProof']);Route::post('/merchant/subscription/cancel',[BillingController::class,'cancel']);
-  });
- });
- });
+Route::get('/setup', [SetupController::class, 'form']);
+Route::post('/setup', [SetupController::class, 'save'])->middleware('throttle:5,1');
+Route::get('/login', fn () => view('login'))->name('login')->middleware('guest');
+Route::post('/login', function (Request $r) {
+    $v = $r->validate(['email' => 'required|email', 'password' => 'required|string']);
+    if (! Auth::attempt(['email' => strtolower($v['email']), 'password' => $v['password'], 'enabled' => true])) {
+        return back()->withErrors(['email' => 'Invalid credentials.'])->onlyInput('email');
+    }$r->session()->regenerate();
+
+    return redirect($r->user()->role === 'superadmin' ? '/admin' : '/merchant');
+})->middleware(['guest', 'throttle:5,1']);
+Route::get('/forgot', [ResetController::class, 'forgotForm'])->middleware('guest');
+Route::post('/forgot', [ResetController::class, 'forgot'])->middleware(['guest', 'throttle:5,1']);
+Route::get('/reset', [ResetController::class, 'resetForm'])->middleware('guest');
+Route::post('/reset', [ResetController::class, 'reset'])->middleware(['guest', 'throttle:10,1']);
+Route::post('/logout', function (Request $r) {
+    Auth::logout();
+    $r->session()->invalidate();
+    $r->session()->regenerateToken();
+
+    return redirect('/login');
+})->middleware('auth');
+Route::middleware('auth')->group(function () {
+    Route::get('/mfa', [MfaController::class, 'challenge'])->name('mfa');
+    Route::post('/mfa', [MfaController::class, 'verify'])->middleware('throttle:10,1');
+    Route::middleware('mfa')->group(function () {
+        Route::get('/account', [AccountController::class, 'form']);
+        Route::post('/account', [AccountController::class, 'change'])->middleware('throttle:5,1');
+        Route::get('/account/mfa/setup', [AccountController::class, 'mfaSetup']);
+        Route::post('/account/mfa/confirm', [AccountController::class, 'mfaConfirm'])->middleware('throttle:10,1');
+        Route::post('/account/mfa/disable', [AccountController::class, 'mfaDisable'])->middleware('throttle:10,1');
+        Route::get('/admin', [DashboardController::class, 'adminHome']);
+        Route::post('/admin/stores', [DashboardController::class, 'onboard']);
+        Route::post('/admin/stores/{id}', [DashboardController::class, 'storeUpdate']);
+        Route::post('/admin/stores/{id}/status', [DashboardController::class, 'storeStatus']);
+        Route::post('/admin/stores/{id}/activation', [DashboardController::class, 'sendActivation']);
+        Route::post('/admin/stores/{id}/subscription/cancel', [DashboardController::class, 'subscriptionForceCancel']);
+        Route::post('/admin/stores/{id}/subscription/comp', [DashboardController::class, 'subscriptionComp']);
+        Route::post('/admin/billing/{id}/verify', [DashboardController::class, 'billingVerify']);
+        Route::post('/admin/billing/{id}/fail', [DashboardController::class, 'billingFail']);
+        Route::post('/admin/plans', [DashboardController::class, 'planCreate']);
+        Route::post('/admin/plans/{id}', [DashboardController::class, 'planUpdate']);
+        Route::post('/admin/plans/{id}/status', [DashboardController::class, 'planStatus']);
+        Route::post('/admin/events/{id}/retry', [DashboardController::class, 'retryEvent']);
+        Route::post('/admin/messages/{id}/retry', [DashboardController::class, 'messageRetry']);
+        Route::get('/admin/orders', [DashboardController::class, 'adminOrders']);
+        Route::get('/admin/orders/{id}', [DashboardController::class, 'adminOrderShow']);
+        Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
+        Route::post('/admin/orders/{id}/cancel', [DashboardController::class, 'orderCancel']);
+        Route::post('/admin/orders/{id}/refund', [DashboardController::class, 'orderRefund']);
+        Route::post('/admin/orders/{id}/receipt', [DashboardController::class, 'orderReceiptSend']);
+        Route::post('/admin/orders/{id}/links', [DashboardController::class, 'orderLinksSend']);
+        Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
+        Route::post('/activate', [ActivationController::class, 'verify'])->middleware('throttle:5,1');
+        Route::middleware('activated')->group(function () {
+            Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
+            Route::post('/merchant/subscription', [BillingController::class, 'start']);
+            Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
+            Route::middleware('subscribed')->group(function () {
+                Route::get('/merchant', [DashboardController::class, 'merchantHome']);
+                Route::post('/merchant/products', [DashboardController::class, 'productCreate']);
+                Route::post('/merchant/products/import', [DashboardController::class, 'productImport']);
+                Route::get('/merchant/products/template', [DashboardController::class, 'productTemplate']);
+                Route::post('/merchant/coupons', [DashboardController::class, 'couponCreate']);
+                Route::post('/merchant/coupons/{id}/toggle', [DashboardController::class, 'couponToggle']);
+                Route::post('/merchant/coupons/{id}/delete', [DashboardController::class, 'couponDelete']);
+                Route::post('/merchant/products/{id}', [DashboardController::class, 'productUpdate']);
+                Route::post('/merchant/products/{id}/delete', [DashboardController::class, 'productDelete']);
+                Route::post('/merchant/settings', [DashboardController::class, 'settings']);
+                Route::get('/merchant/orders/{id}', [DashboardController::class, 'orderShow']);
+                Route::post('/merchant/orders/{id}/status', [DashboardController::class, 'orderStatus']);
+                Route::post('/merchant/orders/{id}/code', [DashboardController::class, 'resendCode']);
+                Route::post('/merchant/orders/{id}/notify', [DashboardController::class, 'orderNotify']);
+                Route::post('/merchant/orders/{id}/tracking', [DashboardController::class, 'orderTracking']);
+                Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
+                Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
+            });
+        });
+    });
 });
-Route::get('/webhooks/whatsapp',[WebhookController::class,'verifyMeta']);
-Route::post('/webhooks/whatsapp',[WebhookController::class,'meta']);
-Route::post('/webhooks/platform',[WebhookController::class,'platform']);
-Route::get('/checkout/return',[WebhookController::class,'checkoutReturn'])->middleware('throttle:20,1');
-Route::get('/track',[TrackingController::class,'show'])->middleware('throttle:30,1');Route::get('/track-proof/{reference}',[TrackingController::class,'proof'])->middleware('throttle:30,1');
-Route::get('/media/{path}',[WebhookController::class,'media'])->where('path','.*');
-Route::get('/download/{token}',[WebhookController::class,'downloadForm'])->middleware('throttle:30,1');Route::post('/download/{token}',[WebhookController::class,'downloadVerify'])->middleware('throttle:10,1');
+Route::get('/webhooks/whatsapp', [WebhookController::class, 'verifyMeta']);
+Route::post('/webhooks/whatsapp', [WebhookController::class, 'meta']);
+Route::post('/webhooks/platform', [WebhookController::class, 'platform']);
+Route::get('/checkout/return', [WebhookController::class, 'checkoutReturn'])->middleware('throttle:20,1');
+Route::get('/track', [TrackingController::class, 'show'])->middleware('throttle:30,1');
+Route::get('/track-proof/{reference}', [TrackingController::class, 'proof'])->middleware('throttle:30,1');
+Route::get('/media/{path}',[WebhookController::class, 'media'])->where('path','.*');
+Route::get('/download/{token}',[WebhookController::class, 'downloadForm'])->middleware('throttle:30,1');
+Route::post('/download/{token}',[WebhookController::class, 'downloadVerify'])->middleware('throttle:10,1');

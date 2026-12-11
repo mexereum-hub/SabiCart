@@ -191,12 +191,57 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 
 ## I. Backups, monitoring and alerting
 
-- [ ] Schedule **automated, encrypted off-site backups** of the database and private uploaded
-      files (digital goods). Test a restore.
-- [ ] Back up and store `APP_KEY` separately from the database.
+### Backup runbook
+
+`scripts/backup.sh` captures everything needed to rebuild the app:
+
+| Artifact | Contents |
+|---|---|
+| `db.sql.gz` | Full MySQL dump (`--single-transaction`, consistent InnoDB snapshot) |
+| `files.tar.gz` | `storage/app` — private digital products, order-proof photos, product images |
+| `env.backup` | `.env` — **contains APP_KEY and API secrets; encrypt or store offline** |
+| `MANIFEST.txt` | Timestamp, app dir, git revision, DB name |
+
+Schedule it nightly via cron (credentials are read from `.env` automatically):
+
+```cron
+30 3 * * * APP_DIR=/home/USER/saas-php BACKUP_GPG_RECIPIENT=you@example.com \
+    bash /home/USER/saas-php/scripts/backup.sh >> /home/USER/saas-php/storage/logs/backup.log 2>&1
+```
+
+- `BACKUP_DIR` defaults to `~/sabicart-backups` (outside the web root); `KEEP_DAYS` (default 14)
+  rotates old snapshots. Set `BACKUP_GPG_RECIPIENT` to a GPG key — without it the `.env` and
+  customer data sit plaintext on disk.
+- `APP_KEY` lives inside `.env`, so it is backed up with it — keep an **additional** offline copy
+  of `APP_KEY` anyway; losing it makes every encrypted column (WhatsApp tokens, download links)
+  permanently unreadable even with a perfect DB restore.
+
+**Restore procedure** (tested order — files first is fine, DB last):
+
+```bash
+# 1. Files
+mkdir -p /path/to/app && tar xzf files.tar.gz -C /path/to/app/storage/app
+# 2. Database — into a scratch DB first when verifying
+gunzip -c db.sql.gz | mysql -h HOST -u USER -p DBNAME
+# 3. Config
+cp env.backup /path/to/app/.env   # or keep the current .env if unchanged
+cd /path/to/app && php artisan config:clear && php artisan migrate:status
+```
+
+**Verify a restore quarterly:** import the dump into a scratch database, confirm
+`php artisan migrate:status` shows no pending migrations, spot-check one paid order and one
+digital product's file hash, then drop the scratch DB. The files archive was verified to
+extract byte-identical; the DB path must be exercised on the server (mysqldump is not
+available on every host — if yours lacks it, use the hosting panel's backup or
+`BACKUP_GPG_RECIPIENT`-encrypted `mysqldump` from a jump box).
+
+- [ ] Schedule the nightly `scripts/backup.sh` cron above with `BACKUP_GPG_RECIPIENT` set.
+- [ ] Move/copy backups off the server periodically (the default dir is local disk only).
+- [ ] Perform and record one restore test per the procedure above.
+- [ ] Keep an offline copy of `APP_KEY` separate from backups.
 - [ ] Configure log rotation for `storage/logs` and monitor `LOG_LEVEL=warning` output.
-- [ ] Set up uptime/health monitoring for the web endpoint and the cron job.
-- [ ] Set up alerts for failed webhooks, failed outbound messages and a stalled worker.
+- [ ] Set up uptime/health monitoring for the web endpoint and the cron job — `/admin/health`
+      and the daily `platform:digest` email already cover queue/worker/failure signals.
 - [ ] Define refund / cancellation / chargeback and pending-order reconciliation runbooks
       (Paystack refunds and subscription cancellation are **manual**).
 
