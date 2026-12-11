@@ -18,7 +18,7 @@ class OrderItems {
     if(!is_array($row))continue;
     $id=(int)($row['id']??$row['product_id']??0);
     $qty=max(1,(int)($row['quantity']??$row['qty']??1));
-    $out[]=['id'=>$id,'name'=>(string)($row['name']??$row['title']??($id?'Item #'.$id:'Item')),'type'=>(string)($row['type']??'physical'),'price'=>max(0,(int)($row['price']??$row['amount']??0)),'quantity'=>$qty];
+    $out[]=['id'=>$id,'name'=>(string)($row['name']??$row['title']??($id?'Item #'.$id:'Item')),'type'=>(string)($row['type']??'physical'),'price'=>max(0,(int)($row['price']??$row['amount']??0)),'quantity'=>$qty,'file_path'=>$row['file_path']??null];
    }
    return $out;
   }
@@ -32,7 +32,7 @@ class OrderItems {
   $products=DB::table('products')->whereIn('id',array_keys($want))->get()->keyBy('id');
   foreach($want as $id=>$qty){
    $p=$products->get($id);
-   $out[]=['id'=>$id,'name'=>$p?->name??'Item #'.$id,'type'=>$p?->type??'physical','price'=>(int)($p?->price??0),'quantity'=>$qty];
+   $out[]=['id'=>$id,'name'=>$p?->name??'Item #'.$id,'type'=>$p?->type??'physical','price'=>(int)($p?->price??0),'quantity'=>$qty,'file_path'=>$p?->file_path??null];
   }
   return $out;
  }

@@ -218,6 +218,10 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
       number (and a WhatsApp button when a number is resolvable), and sending that order number
       on WhatsApp returns the receipt/tracking status. This path must work even if the Paystack
       webhook is delayed.
+- [ ] Open `/track` in a private browser window. Confirm an order number from a receipt shows
+      payment, fulfillment and items without a login; that an unpaid order is re-verified against
+      Paystack; and that a malformed or unknown number fails with a clear message and no data.
+      The tracker and `/checkout/return` link to each other for the same order.
 - [ ] Replay the webhook and confirm no duplicate activation or fulfillment.
 - [ ] Verify a second store cannot see the first store's products/orders (tenant isolation).
 - [ ] Cancel or let a subscription lapse and confirm new sales stop and access re-locks; then

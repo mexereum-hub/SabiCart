@@ -16,5 +16,6 @@
  @else
   <p class="muted">Return to your WhatsApp chat with {{ $store->name }} and send the order number above to track your order.</p>
  @endif
+ <p class="muted">You can also <a href="/track?reference={{ urlencode($order->reference) }}">track this order any time</a> — no login needed.</p>
 </div>
 @endsection
