@@ -21,9 +21,13 @@
    Order {{ $order->reference }} · {{ $order->currency }} {{ number_format($order->amount / 100, 2) }}
   </div>
   <p>Payment: <span class="badge">{{ $order->payment_status }}</span> · Fulfillment: <span class="badge">{{ $order->fulfillment_status }}</span></p>
-  @if($order->payment_status !== 'paid')
+  @if($order->payment_status === 'cancelled')
+   <p class="muted">This order was cancelled before payment completed. If you think this is a mistake, message the store on WhatsApp.</p>
+  @elseif($order->payment_status !== 'paid')
    <p class="muted">We have not confirmed payment for this order yet. If you just paid, allow a moment and check again, or message the store on WhatsApp.</p>
   @endif
+  @if($order->tracking_url)<p>Tracking: <a href="{{ $order->tracking_url }}" target="_blank" rel="noopener noreferrer">Track your delivery</a></p>@endif
+  @if($order->proof_path)<h2>Delivery proof</h2><p><img src="/track-proof/{{ $order->reference }}" alt="Delivery proof photo" style="max-width:100%;border-radius:8px"></p>@endif
   <h2>Items</h2>
   <div class="compact-list">
    @forelse($items as $item)

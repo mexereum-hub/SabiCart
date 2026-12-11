@@ -7,6 +7,7 @@ use App\Services\Worker;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 // Public order lookup for shoppers. Orders are addressed by an unguessable reference
 // (ord + 30 random characters), so no login is needed and nothing is enumerable.
@@ -48,5 +49,14 @@ class TrackingController extends Controller {
    }
   }
   return view('track',['reference'=>$input,'order'=>$order,'store'=>$store,'items'=>$items,'wa'=>$wa,'note'=>$note]);
+ }
+
+ // Delivery proof photo — addressed by the same unguessable order reference as /track.
+ public function proof(string $reference){
+  abort_unless(preg_match('/^ord[a-z0-9]{30}$/i',$reference),404);
+  $o=DB::table('store_orders')->where('reference',mb_strtolower($reference))->first();
+  abort_unless($o&&$o->payment_status==='paid'&&$o->proof_path,404);
+  abort_unless(Storage::disk('local')->exists($o->proof_path),404);
+  return Storage::disk('local')->response($o->proof_path,null,['Cache-Control'=>'private, no-store']);
  }
 }
