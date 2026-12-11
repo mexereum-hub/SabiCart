@@ -77,13 +77,28 @@ fi
 
 # Protect local hotfixes: only tracked modifications block a deploy. Untracked
 # runtime files (storage/framework/installed, logs, uploads, vendor) are ignored.
-if [ "$FORCE" != "1" ] && [ -n "$(git_ status --porcelain --untracked-files=no)" ]; then
-  die "tracked files have local changes; refusing to deploy. Commit/stash them or set FORCE=1"
+if [ "$FORCE" != "1" ]; then
+  DIRTY="$(git_ status --porcelain --untracked-files=no)"
+  if [ -n "$DIRTY" ]; then
+    log "refusing to deploy because these tracked files have local changes:"
+    while IFS= read -r line; do [ -n "$line" ] && log "    $line"; done <<< "$DIRTY"
+    log "handle each file, then let the next run continue:"
+    log "  keep a hotfix   -> git commit -am 'server hotfix' && git push   (or: git stash)"
+    log "  discard change  -> git checkout -- <file>"
+    log "  runtime marker  -> git checkout -- storage/framework/installed   (safe, it is only a timestamp)"
+    log "  overwrite now   -> re-run with FORCE=1"
+    die "deploy aborted to protect local edits"
+  fi
 fi
 
 log "deploying $LOCAL -> $TARGET"
-git_ merge --ff-only "$TARGET" >/dev/null 2>&1 \
-  || die "fast-forward merge failed (history diverged?); resolve manually on the server"
+if ! MERGE_OUT="$(git_ merge --ff-only "$TARGET" 2>&1)"; then
+  log "$MERGE_OUT"
+  if printf '%s' "$MERGE_OUT" | grep -qiE 'local changes|would be overwritten'; then
+    die "merge blocked: the files above have local edits that this deploy would overwrite. Run 'git checkout -- <file>' to discard each one (or 'git stash' to keep it), then re-run. FORCE=1 does not override this."
+  fi
+  die "fast-forward merge failed; resolve manually on the server ('git status', then 'git log --oneline HEAD..$REMOTE/$BRANCH')"
+fi
 
 # Warn when the environment contract changed, since .env is not tracked.
 if ! git_ diff --quiet "$LOCAL" "$TARGET" -- .env.example; then

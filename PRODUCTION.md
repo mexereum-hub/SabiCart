@@ -237,7 +237,8 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 The app can pull new commits from GitHub on a schedule instead of uploading files by hand.
 `scripts/deploy.sh` only **fast-forwards**, refuses to overwrite locally edited tracked files,
 ignores runtime files (uploads, logs, `storage/framework/installed`, `vendor/`) and never
-touches `.env`.
+touches `.env`. When it refuses because of local changes it now logs the exact files and the
+command to fix each one.
 
 One-time setup — the server must be a **git checkout** of the repo:
 
@@ -270,6 +271,11 @@ exists) → `php artisan migrate --force` → `php artisan optimize:clear`.
 Notes:
 
 - New migrations are applied on deploy (the app only auto-migrates on first install).
+- If a deploy logs `refusing to deploy because these tracked files have local changes`, do not
+  reach for `FORCE=1` first. Read the listed files: a real edit made on the server should be
+  committed (or stashed) so it is not silently lost; a change to
+  `storage/framework/installed` is only the install timestamp and can be discarded with
+  `git checkout -- storage/framework/installed`. `FORCE=1` throws local edits away.
 - `.env` is never modified; if `.env.example` changed, the log warns you to review it.
 - To pause auto-deploy, disable the cron entry.
 - To roll back, check out an older commit (`git reset --hard <sha>` then

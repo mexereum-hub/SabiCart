@@ -18,6 +18,9 @@
 /public/storage
 /storage/*.key
 /storage/pail
+# Runtime state, written by the app itself - never commit these:
+/storage/framework/installed
+/storage/framework/testing/
 /vendor
 Homestead.json
 Homestead.yaml
