@@ -36,7 +36,7 @@ class Worker
                 DB::table('store_orders')->where('id', $order->id)->update(['checkout_attempts' => $order->checkout_attempts + 1, 'checkout_last_attempt' => now(), 'updated_at' => now()]);
                 $data = Paystack::request($key, 'POST', '/transaction/initialize', ['email' => $order->email, 'amount' => $order->amount, 'currency' => $order->currency, 'reference' => $order->reference, 'callback_url' => url('/checkout/return')]);
                 $url = Paystack::checkoutUrl($data, $order->reference);
-                DB::transaction(function () use ($order, $url) {
+                DB::transaction(function () use ($order, $url, &$stats) {
                     $updated = DB::table('store_orders')->where('id', $order->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
                     if ($updated) {
                         $stats['checkouts_initialized']++;
