@@ -270,11 +270,13 @@ class DashboardController extends Controller
         $allProducts = DB::table('products')->where('store_id', $s->id)->orderByDesc('id')->get();
         $categories = $allProducts->whereNull('parent_id')->pluck('category')->filter()->unique()->sort()->values();
         $activeCat = trim((string) $r->query('cat', ''));
-        $products = $allProducts;
+        $productQuery = DB::table('products')->where('store_id', $s->id)->whereNull('parent_id');
         if ($activeCat !== '' && $categories->contains($activeCat)) {
-            $keep = $allProducts->whereNull('parent_id')->filter(fn ($p) => $p->category === $activeCat)->pluck('id');
-            $products = $allProducts->filter(fn ($p) => $p->parent_id ? $keep->contains($p->parent_id) : $p->category === $activeCat)->values();
+            $productQuery->where('category', $activeCat);
         }
+        $products = $productQuery->orderByDesc('id')->paginate(5, ['*'], 'products_page')->withQueryString();
+        $variants = DB::table('products')->where('store_id', $s->id)->whereIn('parent_id', $products->getCollection()->pluck('id')->all())->orderByDesc('id')->get();
+        $products->setCollection($products->getCollection()->concat($variants)->values());
 
         return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->count(), 'paidTotal' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->sum('amount'), 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
     }
