@@ -146,10 +146,10 @@ class DashboardController extends Controller
                     return back()->with('message', 'Paystack reports "'.$status.'" — marked failed. The merchant can start a new checkout.');
                 }
 
-return back()->with('message', 'Checkout status changed while verifying — refresh to see it.');
+                return back()->with('message', 'Checkout status changed while verifying — refresh to see it.');
             }
 
-return back()->with('message', 'Paystack still reports "'.$status.'" — left pending. Check again later or mark it failed if the customer abandoned checkout.');
+            return back()->with('message', 'Paystack still reports "'.$status.'" — left pending. Check again later or mark it failed if the customer abandoned checkout.');
         } catch (RequestException $e) {
             if ($e->response->status() === 404) {
                 DB::table('billing_attempts')->where('id', $a->id)->where('status', 'pending')->update(['status' => 'failed', 'updated_at' => now()]);
@@ -206,7 +206,7 @@ return back()->with('message', 'Paystack still reports "'.$status.'" — left pe
             }
         }
 
-return back()->with('message', 'Store status updated.');
+        return back()->with('message', 'Store status updated.');
     }
 
     public function planCreate(Request $r)
@@ -295,8 +295,11 @@ return back()->with('message', 'Store status updated.');
         $s = $this->merchant($r);
         if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|max:24', 'type' => 'required|in:physical,digital', 'price' => 'required|integer|min:1|max:1000000000', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120']);
-        if ($v['type'] === 'digital' && ! $r->hasFile('file')) {
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120']);
+        $cents = (int) round(((float) $v['price']) * 100);
+        if ($cents < 1) {
+            return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
+        }if ($v['type'] === 'digital' && ! $r->hasFile('file')) {
             return back()->withErrors(['file' => 'A digital file is required.'])->withInput();
         }if ($v['type'] === 'physical' && ! isset($v['stock'])) {
             return back()->withErrors(['stock' => 'Enter physical stock.'])->withInput();
@@ -310,7 +313,7 @@ return back()->with('message', 'Store status updated.');
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
             }
         }$image = $r->hasFile('image') ? $r->file('image')->store('products/'.$s->id, 'public') : null;
-        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'type' => $v['type'], 'price' => $v['price'], 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.created', $s->id);
 
         return back()->with('message', 'Product added.');
@@ -431,7 +434,7 @@ return back()->with('message', 'Store status updated.');
             $msg .= ' Skipped: '.implode('; ', array_slice($skipped, 0, 8)).(count($skipped) > 8 ? ' …and '.(count($skipped) - 8).' more' : '');
         }
 
-return back()->with('message', $msg);
+        return back()->with('message', $msg);
     }
 
     public function productTemplate(Request $r)
@@ -446,14 +449,22 @@ return back()->with('message', $msg);
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($p, 404);
-        $v = $r->validate(['name' => 'required|string|max:24', 'price' => 'required|integer|min:1|max:1000000000', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean']);
+        $cents = (int) round(((float) $v['price']) * 100);
+        if ($cents < 1) {
+            return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
+        }$removingFile = $p->type === 'digital' && $r->boolean('remove_file');
         if ($p->type === 'physical' && ! isset($v['stock'])) {
             return back()->withErrors(['stock' => 'Enter physical stock.']);
-        }if ($p->type === 'digital' && $v['active'] && ! $p->file_path && ! $r->hasFile('file')) {
-            return back()->withErrors(['active' => 'Upload the digital file before making this product visible.']);
-        }$upd = ['name' => $v['name'], 'price' => $v['price'], 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'active' => $v['active'], 'updated_at' => now()];
+        }if ($p->type === 'digital' && $v['active'] && ! $r->hasFile('file') && (! $p->file_path || $removingFile)) {
+            return back()->withErrors(['active' => 'A visible digital product needs a file on record. Upload one or hide the product first.']);
+        }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'active' => $v['active'], 'updated_at' => now()];
         if ($r->hasFile('image')) {
             $upd['image_path'] = $r->file('image')->store('products/'.$s->id, 'public');
+        } elseif ($r->boolean('remove_image')) {
+            if ($p->image_path) {
+                Storage::disk('public')->delete($p->image_path);
+            }$upd['image_path'] = null;
         }if ($p->type === 'digital' && $r->hasFile('file')) {
             $path = $r->file('file')->store('digital/'.$s->id, 'local');
             $scanner = new MalwareScanner;
@@ -465,10 +476,31 @@ return back()->with('message', $msg);
             }if ($p->file_path) {
                 Storage::disk('local')->delete($p->file_path);
             }$upd['file_path'] = $path;
+        } elseif ($removingFile) {
+            if ($p->file_path) {
+                Storage::disk('local')->delete($p->file_path);
+            }$upd['file_path'] = null;
         }DB::table('products')->where('store_id', $s->id)->where('id', $id)->update($upd);
         $this->audit($r, 'product.updated', $s->id, (string) $id);
 
         return back()->with('message', 'Product updated.');
+    }
+
+    public function variantCreate(Request $r, int $id)
+    {
+        $s = $this->merchant($r);
+        $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->whereNull('parent_id')->first();
+        abort_unless($p && $p->type === 'physical', 404);
+        if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
+            return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product or variant before adding another.'])->withInput();
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
+        $cents = isset($v['price']) && $v['price'] !== '' ? (int) round(((float) $v['price']) * 100) : (int) $p->price;
+        if ($cents < 1) {
+            return back()->withErrors(['price' => 'Enter a price above zero, or leave it blank to use the base price.'])->withInput();
+        }DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $p->id, 'name' => $v['name'], 'type' => 'physical', 'price' => $cents, 'stock' => $v['stock'], 'file_path' => null, 'image_path' => null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        $this->audit($r, 'product.variant_created', $s->id, (string) $id);
+
+        return back()->with('message', 'Variant "'.$v['name'].'" added to '.$p->name.'. Customers see it as '.$p->name.' — '.$v['name'].'.');
     }
 
     public function productDelete(Request $r, int $id)
@@ -531,7 +563,7 @@ return back()->with('message', $msg);
             $q->where('store_orders.fulfillment_status', $fulfillment);
         }
 
-return view('admin-orders', ['orders' => $q->orderByDesc('store_orders.id')->paginate(25)->withQueryString(), 'q' => $term, 'payment' => $payment, 'fulfillment' => $fulfillment, 'stale' => (bool) $r->query('stale'), 'staleCount' => DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subDay())->count()]);
+        return view('admin-orders', ['orders' => $q->orderByDesc('store_orders.id')->paginate(25)->withQueryString(), 'q' => $term, 'payment' => $payment, 'fulfillment' => $fulfillment, 'stale' => (bool) $r->query('stale'), 'staleCount' => DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subDay())->count()]);
     }
 
     public function orderCancel(Request $r, int $id)
@@ -555,7 +587,7 @@ return view('admin-orders', ['orders' => $q->orderByDesc('store_orders.id')->pag
                 DB::table('coupons')->where('store_id', $o->store_id)->where('code', $cur->coupon_code)->where('used_count', '>', 0)->decrement('used_count');
             }
 
-return $n;
+            return $n;
         });
         $this->audit($r, 'order.cancelled', $o->store_id, (string) $o->id);
 
@@ -637,7 +669,7 @@ return $n;
             OrderCode::sendReadyEmail($o);
         }
 
-return back()->with('message', 'Fulfillment status updated. Courier booking remains manual.');
+        return back()->with('message', 'Fulfillment status updated. Courier booking remains manual.');
     }
 
     public function orderTracking(Request $r, int $id)
@@ -662,40 +694,40 @@ return back()->with('message', 'Fulfillment status updated. Courier booking rema
         $v = $r->validate(['proof' => 'required|image|mimes:jpg,jpeg,png,webp|max:5120']);
         if ($o->proof_path) {
             Storage::disk('local')->delete($o->proof_path);
-        }$path = $r->file('proof')->store('order-proofs/'.$s->id.'/'.$o->id,'local');
-        DB::table('store_orders')->where('id',$o->id)->update(['proof_path' => $path, 'updated_at' => now()]);
-        $this->audit($r,'order.proof_uploaded',$s->id,(string) $o->id);
+        }$path = $r->file('proof')->store('order-proofs/'.$s->id.'/'.$o->id, 'local');
+        DB::table('store_orders')->where('id', $o->id)->update(['proof_path' => $path, 'updated_at' => now()]);
+        $this->audit($r, 'order.proof_uploaded', $s->id, (string) $o->id);
 
-        return back()->with('message','Delivery proof photo uploaded. The customer can view it on the tracking page.');
+        return back()->with('message', 'Delivery proof photo uploaded. The customer can view it on the tracking page.');
     }
 
-    public function orderNotify(Request $r,int $id)
+    public function orderNotify(Request $r, int $id)
     {
         $s = $this->merchant($r);
-        $o = DB::table('store_orders')->where('store_id',$s->id)->where('id',$id)->first();
-        abort_unless($o && $o->payment_status === 'paid',404);
+        $o = DB::table('store_orders')->where('store_id', $s->id)->where('id', $id)->first();
+        abort_unless($o && $o->payment_status === 'paid', 404);
         try {
-            (new Commerce)->sendTemplate($s,$o->phone,$o->reference,ucfirst($o->fulfillment_status));
-            $this->audit($r,'order.whatsapp_update',$s->id,(string) $o->id);
+            (new Commerce)->sendTemplate($s, $o->phone, $o->reference, ucfirst($o->fulfillment_status));
+            $this->audit($r, 'order.whatsapp_update', $s->id, (string) $o->id);
 
-            return back()->with('message','WhatsApp update sent to '.$o->phone.'.');
+            return back()->with('message', 'WhatsApp update sent to '.$o->phone.'.');
         } catch (\Throwable $e) {
-            logger()->warning('order_template_failed',['order_id' => $o->id, 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(),0,300)]);
+            logger()->warning('order_template_failed', ['order_id' => $o->id, 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
 
-            return back()->withErrors(['notify' => 'WhatsApp update failed: '.mb_substr($e->getMessage(),0,200)]);
+            return back()->withErrors(['notify' => 'WhatsApp update failed: '.mb_substr($e->getMessage(), 0, 200)]);
         }
     }
 
-    public function resendCode(Request $r,int $id)
+    public function resendCode(Request $r, int $id)
     {
         $s = $this->merchant($r);
-        $o = DB::table('store_orders')->where('store_id',$s->id)->where('id',$id)->first();
-        abort_unless($o,404);
-        abort_unless($o->payment_status === 'paid',422,'Fulfillment codes are only sent for paid orders.');
-        abort_unless(collect(OrderItems::for($o))->contains(fn ($i) => $i['type'] === 'physical'),422,'This order has no physical items.');
+        $o = DB::table('store_orders')->where('store_id', $s->id)->where('id', $id)->first();
+        abort_unless($o, 404);
+        abort_unless($o->payment_status === 'paid', 422, 'Fulfillment codes are only sent for paid orders.');
+        abort_unless(collect(OrderItems::for($o))->contains(fn ($i) => $i['type'] === 'physical'), 422, 'This order has no physical items.');
         OrderCode::sendReadyEmail($o);
-        $this->audit($r,'order.code_emailed',$s->id,(string) $id);
+        $this->audit($r, 'order.code_emailed', $s->id, (string) $id);
 
-        return back()->with('message','Fulfillment code emailed to '.$o->email.'.');
+        return back()->with('message', 'Fulfillment code emailed to '.$o->email.'.');
     }
 }

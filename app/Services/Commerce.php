@@ -31,7 +31,24 @@ class Commerce
 
     private function image(object $p): ?string
     {
-        return $p->image_path ? url('/media/'.$p->image_path) : null;
+        $path = $p->image_path;
+        if (! $path && ! empty($p->parent_id)) {
+            $path = DB::table('products')->where('id', $p->parent_id)->value('image_path');
+        }
+
+        return $path ? url('/media/'.$path) : null;
+    }
+
+    // A product with variant children is a grouping shell — only the variants
+    // are purchasable. A variant is purchasable only while its parent is active.
+    private function hasVariants(object $p): bool
+    {
+        return DB::table('products')->where('parent_id', $p->id)->exists();
+    }
+
+    private function parentActive(object $p): bool
+    {
+        return ! $p->parent_id || (bool) DB::table('products')->where('id', $p->parent_id)->where('active', 1)->exists();
     }
 
     private function active(object $s): bool
@@ -58,7 +75,7 @@ class Commerce
             }
         }
 
-return $lines;
+        return $lines;
     }
 
     private function receipt(object $o): string
@@ -93,15 +110,21 @@ return $lines;
             return 'Order '.$o->reference.' was cancelled before payment completed. If you think this is a mistake, message the store.';
         }
 
-return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkout_url ? 'Complete payment here: '.$o->checkout_url : 'Checkout is being prepared.').' Send STATUS to check again.';
+        return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkout_url ? 'Complete payment here: '.$o->checkout_url : 'Checkout is being prepared.').' Send STATUS to check again.';
     }
 
     private function menu(object $s, string $phone, int $page): void
     {
-        $products = DB::table('products')->where('store_id', $s->id)->where('active', 1)->where(fn ($q) => $q->where('type', 'digital')->orWhere('stock', '>', 0))->orderBy('id')->offset($page * 9)->limit(10)->get();
+        $products = DB::table('products')->where('store_id', $s->id)->where('active', 1)
+            ->where(fn ($q) => $q->where('type', 'digital')->orWhere('stock', '>', 0))
+            ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('products as c')->whereColumn('c.parent_id', 'products.id'))
+            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.active', 1)))
+            ->orderBy('id')->offset($page * 9)->limit(10)->get();
+        $parentNames = DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->pluck('name', 'id');
         $rows = [];
         foreach ($products->take(9) as $p) {
-            $rows[] = ['id' => 'add:'.$p->id, 'title' => $p->name, 'description' => $p->type.' · '.$this->amount($p->price, $s->currency)];
+            $desc = ($p->parent_id && isset($parentNames[$p->parent_id]) ? $parentNames[$p->parent_id].' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency);
+            $rows[] = ['id' => 'add:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
         }if ($products->count() > 9) {
             $rows[] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
         }if (! $rows) {
@@ -163,12 +186,14 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
                 $this->menu($s, $phone, (int) $match[1]);
             } elseif (preg_match('/^add:(\d+)$/', $cmd, $match)) {
                 $p = DB::table('products')->where('store_id', $s->id)->where('active', 1)->where('id', $match[1])->first();
-                if (! $p || ($p->type === 'physical' && $p->stock < 1)) {
+                if (! $p || ($p->type === 'physical' && $p->stock < 1) || ! $this->parentActive($p)) {
                     $this->send($s->id, $phone, 'Item unavailable. Send MENU.');
+                } elseif ($this->hasVariants($p)) {
+                    $this->send($s->id, $phone, $p->name.' has options — send MENU and choose one.');
                 } else {
                     $state['cart'][$p->id] = min(10, ($state['cart'][$p->id] ?? 0) + 1);
                     $state['step'] = 'browse';
-                    $caption = 'Added '.$p->name.'. Send MENU, CART, CLEAR or CHECKOUT.';
+                    $caption = 'Added '.ProductName::for($p).'. Send MENU, CART, CLEAR or CHECKOUT.';
                     $url = $this->image($p);
                     if ($url) {
                         $this->sendImage($s->id, $phone, $url, $caption);
@@ -184,7 +209,7 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
                 foreach ($state['cart'] as $pid => $qty) {
                     $p = DB::table('products')->where('store_id', $s->id)->where('id', $pid)->where('active', 1)->first();
                     if ($p) {
-                        $lines[] = $p->name.' × '.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
+                        $lines[] = ProductName::for($p).' × '.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
                     }
                 }$this->send($s->id, $phone, $lines ? implode("\n", $lines)."\nReply REMOVE <name> to delete an item, LESS <name> or MORE <name> to change quantity." : 'Your cart is empty. Send MENU.');
             } elseif (preg_match('/^(remove|less|more)\s+(.{1,60})$/', $cmd, $m) && $state['cart']) {
@@ -196,17 +221,18 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
                     $prod = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
                     if (! $prod) {
                         continue;
-                    }if (mb_strtolower($prod->name) === $needle) {
+                    }$display = ProductName::for($prod);
+                    if (mb_strtolower($display) === $needle) {
                         $exact = $id;
                         break;
-                    }if ($partial === null && mb_stripos($prod->name, $needle) !== false) {
+                    }if ($partial === null && mb_stripos($display, $needle) !== false) {
                         $partial = $id;
                     }
                 }$pid = $exact ?? $partial;
                 if ($pid === null) {
                     $this->send($s->id, $phone, 'No cart item matches "'.$needle.'". Send CART to see your items.');
                 } else {
-                    $name = DB::table('products')->where('id', $pid)->value('name');
+                    $name = ProductName::for(DB::table('products')->where('id', $pid)->first());
                     $qty = $state['cart'][$pid];
                     if ($m[1] === 'remove') {
                         unset($state['cart'][$pid]);
@@ -291,14 +317,19 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
     {
         $items = [];
         $subtotal = 0;
+        $cartIds = array_keys($state['cart']);
+        $rows = DB::table('products')->where('store_id', $s->id)->whereIn('id', $cartIds)->lockForUpdate()->get()->keyBy('id');
+        $withVariants = DB::table('products')->where('store_id', $s->id)->whereIn('parent_id', $cartIds)->distinct()->pluck('parent_id')->flip();
+        $parentIds = $rows->pluck('parent_id')->filter()->unique();
+        $activeParents = $parentIds->isEmpty() ? collect() : DB::table('products')->where('store_id', $s->id)->whereIn('id', $parentIds)->where('active', 1)->pluck('id')->flip();
         foreach ($state['cart'] as $id => $qty) {
-            $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->where('active', 1)->lockForUpdate()->first();
-            if (! $p || $qty < 1 || $qty > 10 || ($p->type === 'physical' && $p->stock < $qty)) {
+            $p = $rows->get($id);
+            if (! $p || $p->active != 1 || $qty < 1 || $qty > 10 || ($p->type === 'physical' && $p->stock < $qty) || isset($withVariants[$p->id]) || ($p->parent_id && ! isset($activeParents[$p->parent_id]))) {
                 $this->send($s->id, $phone, 'An item is unavailable or has insufficient stock. Send CLEAR and try again.');
                 $state['step'] = 'browse';
 
                 return;
-            }$items[] = ['id' => $p->id, 'name' => $p->name, 'type' => $p->type, 'price' => $p->price, 'quantity' => $qty, 'file_path' => $p->file_path];
+            }$items[] = ['id' => $p->id, 'name' => ProductName::for($p), 'type' => $p->type, 'price' => $p->price, 'quantity' => $qty, 'file_path' => $p->file_path];
             $subtotal += $p->price * $qty;
         }
         if (! $items || $subtotal <= 0) {
@@ -330,16 +361,16 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
         $state = ['cart' => [], 'step' => 'browse'];
     }
 
-    public function paymentConfirmed(object $s,object $o): void
+    public function paymentConfirmed(object $s, object $o): void
     {
-        $this->send($s->id,$o->phone,$this->receipt($o));
+        $this->send($s->id, $o->phone, $this->receipt($o));
     }
 
     // Admin resend actions — both go through the outbound queue, so the worker's
     // 24-hour customer-service window still applies.
     public function queueReceipt(object $o): void
     {
-        $this->send($o->store_id,$o->phone,$this->receipt($o));
+        $this->send($o->store_id, $o->phone, $this->receipt($o));
     }
 
     public function queueLinks(object $o): void
@@ -347,6 +378,6 @@ return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkou
         $lines = $this->downloadLines($o);
         if (! $lines) {
             throw new RuntimeException('This order contains no digital items.');
-        }$this->send($o->store_id,$o->phone,"Fresh download links for order {$o->reference}:\n".implode("\n",$lines)."\nLinks expire after 24 hours; each asks for your order email or WhatsApp number before downloading.");
+        }$this->send($o->store_id, $o->phone, "Fresh download links for order {$o->reference}:\n".implode("\n", $lines)."\nLinks expire after 24 hours; each asks for your order email or WhatsApp number before downloading.");
     }
 }

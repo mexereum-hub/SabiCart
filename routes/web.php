@@ -18,7 +18,7 @@ Route::get('/', function () {
         return redirect()->route('login');
     }
 
-return redirect(Auth::user()->role === 'superadmin' ? '/admin' : '/merchant');
+    return redirect(Auth::user()->role === 'superadmin' ? '/admin' : '/merchant');
 });
 Route::get('/privacy', fn () => view('policies.privacy'));
 
@@ -96,6 +96,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/coupons/{id}/toggle', [DashboardController::class, 'couponToggle']);
                 Route::post('/merchant/coupons/{id}/delete', [DashboardController::class, 'couponDelete']);
                 Route::post('/merchant/products/{id}', [DashboardController::class, 'productUpdate']);
+                Route::post('/merchant/products/{id}/variants', [DashboardController::class, 'variantCreate']);
                 Route::post('/merchant/products/{id}/delete', [DashboardController::class, 'productDelete']);
                 Route::post('/merchant/settings', [DashboardController::class, 'settings']);
                 Route::get('/merchant/orders/{id}', [DashboardController::class, 'orderShow']);
@@ -115,6 +116,6 @@ Route::post('/webhooks/platform', [WebhookController::class, 'platform']);
 Route::get('/checkout/return', [WebhookController::class, 'checkoutReturn'])->middleware('throttle:20,1');
 Route::get('/track', [TrackingController::class, 'show'])->middleware('throttle:30,1');
 Route::get('/track-proof/{reference}', [TrackingController::class, 'proof'])->middleware('throttle:30,1');
-Route::get('/media/{path}',[WebhookController::class, 'media'])->where('path','.*');
-Route::get('/download/{token}',[WebhookController::class, 'downloadForm'])->middleware('throttle:30,1');
-Route::post('/download/{token}',[WebhookController::class, 'downloadVerify'])->middleware('throttle:10,1');
+Route::get('/media/{path}', [WebhookController::class, 'media'])->where('path', '.*');
+Route::get('/download/{token}', [WebhookController::class, 'downloadForm'])->middleware('throttle:30,1');
+Route::post('/download/{token}', [WebhookController::class, 'downloadVerify'])->middleware('throttle:10,1');
