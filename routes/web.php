@@ -97,6 +97,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/coupons/{id}/delete', [DashboardController::class, 'couponDelete']);
                 Route::post('/merchant/products/{id}', [DashboardController::class, 'productUpdate']);
                 Route::post('/merchant/products/{id}/variants', [DashboardController::class, 'variantCreate']);
+                Route::post('/merchant/products/{id}/duplicate', [DashboardController::class, 'productDuplicate']);
                 Route::post('/merchant/products/{id}/delete', [DashboardController::class, 'productDelete']);
                 Route::post('/merchant/settings', [DashboardController::class, 'settings']);
                 Route::get('/merchant/orders/{id}', [DashboardController::class, 'orderShow']);

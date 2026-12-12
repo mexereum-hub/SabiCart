@@ -68,6 +68,13 @@ the current implementation (coupons, variants, CSV import, analytics all live).
 > previously undefined `sendImage()` that would have fataled on any
 > product photo. Covered by `ProductVariantsTest` (11 tests).
 >
+> **Status 2026-12-12:** 3.4 also shipped — `products.category` (free text,
+> ≤30 chars) groups MENU and search results into WhatsApp list sections;
+> variants inherit their parent's category, uncategorised items land in
+> "Other". Merchant side: category field in Add/Edit forms (with
+> autocomplete of existing categories), optional CSV column, catalogue
+> filter via `?cat=`, category shown on product rows.
+>
 > **Status 2026-12-12:** 3.1 shipped — non-command text (≥2 chars) is treated as a product search, matching product names, variant option names and variant parent names; replies reuse the interactive list format. Covered by `ProductVariantsTest` search tests.
 
 **3.1 Product search by text.** Let shoppers type a product name.
@@ -116,39 +123,40 @@ per-store `categories` table if you want management UI).
   catalogue table.
 - Start with free-text category (simplest); promote to managed list later.
 
-**3.5 Product ordering / featuring.** Add `products.sort_order`
-(nullable int) or a `featured` flag.
+**3.5 Product ordering / featuring.** ✅ Shipped: `products.featured`
+boolean (migration 000009). Featured items sort first in MENU and
+search results (`orderByDesc('featured')->orderBy('id')`), then oldest
+first within each group. Merchant UI: "Feature" checkbox in Add product,
+Edit product, and Edit variant; a "Featured" badge shows in the catalogue.
+Free-text `sort_order` was skipped — the flag covers the merchandising
+use case (pin bestsellers/promos) without drag-and-drop UI.
 
-- Menu query: `orderBy('sort_order')->orderBy('id')`; featured items first.
-- Merchant: up/down arrows or a "Feature" toggle in Edit.
-- Cheap, and it lets merchants push bestsellers/promo items to the top of
-  every MENU.
+**3.6 Product cap policy.** ✅ Shipped: the 20-product cap now counts
+**top-level products only** — variants are free (a store can have 20
+parents plus unlimited variants). Rationale: search + categories (3.1,
+3.4) keep large catalogues navigable, and variants are meaningless
+without their parent anyway. The catalogue header, Add form gate, CSV
+import slots and `productTotal` all use the top-level count.
 
-**3.6 Raise or restructure the 20-product cap.** Options:
+### P2 — merchant efficiency — all shipped
 
-- Count only top-level products (variants free) — simplest, but a store
-  could end up with 100 sellable rows.
-- Raise cap to 50 — WhatsApp paging already handles it (9/page ≈ 6 pages,
-  usable but tedious without search/categories — do 3.1+3.4 first).
-- Recommended: keep 20 *sellable* rows but exclude variants from the
-  count, and rely on search+categories to keep browsing sane.
+**3.7 Duplicate product.** ✅ `POST /merchant/products/{id}/duplicate` +
+"Copy" button in the catalogue table and mobile cards. Clones name
+("X (copy)", ≤24 chars), description, category, type, price, stock,
+visibility, featured — **not** image or file (per-product for safety;
+digital copies import hidden since they have no file). Variants are
+cloned under the new parent. Cap-checked for top-level products.
 
-### P2 — merchant efficiency
+**3.8 CSV update mode.** ✅ "Update existing products" checkbox on the
+import form. Rows whose name matches an existing top-level product
+(case-insensitive) update price, stock (physical↔physical only),
+description and category — blank description/category cells leave
+existing values alone. Unmatched rows insert as before within the cap.
+Result message reports "N imported, M updated".
 
-**3.7 Duplicate product.** "Duplicate" button in Edit → POST clones the
-row (new id, name + " (copy)", same price/stock/type, no file/image —
-files are per-product for safety). One query + redirect.
-
-**3.8 CSV update mode.** Current import only inserts. Add an `update`
-checkbox: rows matching an existing product **by name** update price/stock
-instead of skipping. Solves the bulk price-change use case. Match on
-name+store, case-insensitive; report matched/updated counts.
-
-**3.9 Stock alerts.** Merchant dashboard already counts products; add a
-"Low stock" badge on products with `stock <= 5` in the catalogue table,
-and optionally include it in the daily `platform:digest`… actually the
-digest is platform-level — better: a merchant-facing notice on the
-dashboard ("3 products low on stock") — trivial query, real value.
+**3.9 Stock alerts.** ✅ Dashboard notice ("N products low on stock")
+when any physical product has `stock <= 5`, plus a "Low stock" badge in
+the catalogue table Stock column and mobile cards.
 
 ### P3 — polish (only if the above land)
 
@@ -187,9 +195,9 @@ dashboard ("3 products low on stock") — trivial query, real value.
 | 2 | 3.3 Description field | ~half day | Prerequisite for a useful detail card |
 | 3 | 3.2 Detail step + variant picker | 1–2 days | The real UX upgrade; needs conversation-state care |
 | 4 | 3.4 Categories | ~1 day | Needs the detail/menu rework to pay off |
-| 5 | 3.5 Sort/feature | ~half day | Merchandising control |
-| 6 | 3.6 Cap policy | decision + small change | Do after 3.1/3.4 so bigger catalogues stay navigable |
-| 7 | 3.7–3.9 | ~1 day total | Merchant efficiency batch |
+| ~~5~~ | ~~3.5 Sort/feature~~ ✅ shipped | ~half day | Merchandising control |
+| ~~6~~ | ~~3.6 Cap policy~~ ✅ shipped (top-level only) | decision + small change | Done after 3.1/3.4 so bigger catalogues stay navigable |
+| ~~7~~ | ~~3.7–3.9~~ ✅ shipped | ~1 day total | Merchant efficiency batch |
 
 Steps 1–3 turn "scroll and hope" into "search → inspect → choose option →
 add", which is the best-practice WhatsApp commerce flow within Meta's

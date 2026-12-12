@@ -267,8 +267,16 @@ class DashboardController extends Controller
     public function merchantHome(Request $r)
     {
         $s = $this->merchant($r);
+        $allProducts = DB::table('products')->where('store_id', $s->id)->orderByDesc('id')->get();
+        $categories = $allProducts->whereNull('parent_id')->pluck('category')->filter()->unique()->sort()->values();
+        $activeCat = trim((string) $r->query('cat', ''));
+        $products = $allProducts;
+        if ($activeCat !== '' && $categories->contains($activeCat)) {
+            $keep = $allProducts->whereNull('parent_id')->filter(fn ($p) => $p->category === $activeCat)->pluck('id');
+            $products = $allProducts->filter(fn ($p) => $p->parent_id ? $keep->contains($p->parent_id) : $p->category === $activeCat)->values();
+        }
 
-        return view('merchant', ['store' => $s, 'products' => DB::table('products')->where('store_id', $s->id)->orderByDesc('id')->get(), 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->limit(50)->get(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->count(), 'paidTotal' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->sum('amount'), 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
+        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->limit(50)->get(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->count(), 'paidTotal' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->sum('amount'), 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
     }
 
     private function topProducts(int $storeId): array
@@ -293,9 +301,9 @@ class DashboardController extends Controller
     public function productCreate(Request $r)
     {
         $s = $this->merchant($r);
-        if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
+        if (DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120']);
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -313,7 +321,7 @@ class DashboardController extends Controller
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
             }
         }$image = $r->hasFile('image') ? $r->file('image')->store('products/'.$s->id, 'public') : null;
-        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'category' => $v['category'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'featured' => $r->boolean('featured') ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.created', $s->id);
 
         return back()->with('message', 'Product added.');
@@ -359,14 +367,17 @@ class DashboardController extends Controller
     public function productImport(Request $r)
     {
         $s = $this->merchant($r);
-        $v = $r->validate(['csv' => 'required|file|mimes:csv,txt|max:1024']);
+        $v = $r->validate(['csv' => 'required|file|mimes:csv,txt|max:1024', 'update' => 'nullable|boolean']);
         $fh = fopen($r->file('csv')->getRealPath(), 'r');
         if (! $fh) {
             return back()->withErrors(['csv' => 'Could not read the file.']);
         }$added = 0;
+        $updated = 0;
         $digital = 0;
         $line = 0;
-        $slots = 20 - DB::table('products')->where('store_id', $s->id)->count();
+        $slots = 20 - DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count();
+        $updateMode = $r->boolean('update');
+        $existing = $updateMode ? DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->get(['id', 'name', 'type'])->keyBy(fn ($p) => mb_strtolower($p->name)) : collect();
         $skipped = [];
         while (($row = fgetcsv($fh)) !== false) {
             $line++;
@@ -383,6 +394,7 @@ class DashboardController extends Controller
             $priceRaw = $cells[2] ?? '';
             $stockRaw = $cells[3] ?? '';
             $desc = mb_substr(trim((string) ($cells[4] ?? '')), 0, 200);
+            $cat = mb_substr(trim((string) ($cells[5] ?? '')), 0, 30);
             $err = null;
             $cents = null;
             $stock = null;
@@ -418,19 +430,36 @@ class DashboardController extends Controller
 
                 continue;
             }
+            $match = $updateMode ? $existing->get(mb_strtolower($name)) : null;
+            if ($match) {
+                $upd = ['price' => $cents, 'updated_at' => now()];
+                if ($match->type === 'physical' && $type === 'physical') {
+                    $upd['stock'] = $stock;
+                }
+                if ($desc !== '') {
+                    $upd['description'] = $desc;
+                }
+                if ($cat !== '') {
+                    $upd['category'] = $cat;
+                }
+                DB::table('products')->where('id', $match->id)->update($upd);
+                $updated++;
+
+                continue;
+            }
             if ($added >= $slots) {
                 $skipped[] = 'Line '.$line.': skipped — 20-product limit reached';
 
                 continue;
             }
-            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'description' => $desc !== '' ? $desc : null, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'description' => $desc !== '' ? $desc : null, 'category' => $cat !== '' ? $cat : null, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
             $added++;
             if ($type === 'digital') {
                 $digital++;
             }
         }fclose($fh);
         $this->audit($r, 'product.imported', $s->id);
-        $msg = $added.' product(s) imported'.($digital ? ' — '.$digital.' digital item(s) imported hidden; upload their files via Edit before making them visible' : '').'.';
+        $msg = $added.' product(s) imported'.($updated ? ', '.$updated.' existing product(s) updated' : '').($digital ? ' — '.$digital.' digital item(s) imported hidden; upload their files via Edit before making them visible' : '').'.';
         if ($skipped) {
             $msg .= ' Skipped: '.implode('; ', array_slice($skipped, 0, 8)).(count($skipped) > 8 ? ' …and '.(count($skipped) - 8).' more' : '');
         }
@@ -442,7 +471,7 @@ class DashboardController extends Controller
     {
         $this->merchant($r);
 
-        return response("name,type,price,stock,description\nSample mug,physical,25.00,10,Ceramic mug, 350ml\nE-guide,digital,9.99,,Step-by-step ebook (PDF)\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
+        return response("name,type,price,stock,description,category\nSample mug,physical,25.00,10,Ceramic mug 350ml,Kitchen\nE-guide,digital,9.99,,Step-by-step ebook (PDF),Guides\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
     }
 
     public function productUpdate(Request $r, int $id)
@@ -450,7 +479,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($p, 404);
-        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -462,6 +491,10 @@ class DashboardController extends Controller
         }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'active' => $v['active'], 'updated_at' => now()];
         if ($r->has('description')) {
             $upd['description'] = $v['description'] ?? null;
+        }if ($r->has('category')) {
+            $upd['category'] = $v['category'] ?? null;
+        }if ($r->has('featured')) {
+            $upd['featured'] = $r->boolean('featured') ? 1 : 0;
         }
         if ($r->hasFile('image')) {
             $upd['image_path'] = $r->file('image')->store('products/'.$s->id, 'public');
@@ -495,9 +528,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->whereNull('parent_id')->first();
         abort_unless($p && $p->type === 'physical', 404);
-        if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
-            return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product or variant before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
         $cents = isset($v['price']) && $v['price'] !== '' ? (int) round(((float) $v['price']) * 100) : (int) $p->price;
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero, or leave it blank to use the base price.'])->withInput();
@@ -516,6 +547,24 @@ class DashboardController extends Controller
         $this->audit($r, 'product.deleted', $s->id, (string) $id);
 
         return back()->with('message', 'Product deleted.');
+    }
+
+    public function productDuplicate(Request $r, int $id)
+    {
+        $s = $this->merchant($r);
+        $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
+        abort_unless($p, 404);
+        if ($p->parent_id === null && DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count() >= 20) {
+            return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before duplicating.']);
+        }$copyName = mb_substr($p->name.' (copy)', 0, 24);
+        $newId = DB::table('products')->insertGetId(['store_id' => $s->id, 'parent_id' => $p->parent_id, 'name' => $copyName, 'description' => $p->description, 'category' => $p->category, 'type' => $p->type, 'price' => $p->price, 'stock' => $p->stock, 'file_path' => null, 'image_path' => null, 'active' => $p->type === 'digital' ? 0 : $p->active, 'featured' => $p->featured, 'created_at' => now(), 'updated_at' => now()]);
+        if ($p->parent_id === null) {
+            foreach (DB::table('products')->where('store_id', $s->id)->where('parent_id', $p->id)->get() as $v) {
+                DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $newId, 'name' => $v->name, 'description' => $v->description, 'type' => $v->type, 'price' => $v->price, 'stock' => $v->stock, 'file_path' => null, 'image_path' => null, 'active' => $v->active, 'featured' => $v->featured, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        }$this->audit($r, 'product.duplicated', $s->id, (string) $id);
+
+        return back()->with('message', 'Duplicated as "'.$copyName.'". Images and digital files are not copied — re-upload them via Edit.');
     }
 
     public function settings(Request $r)

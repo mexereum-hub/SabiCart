@@ -133,34 +133,43 @@ class Commerce
             ->where(fn ($q) => $q->whereNull('parent_id')->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.active', 1)));
     }
 
-    private function productRows(object $s, $products): array
+    // Builds WhatsApp list sections grouped by category. Variants take their
+    // parent's category; uncategorised products land in "Other". Section and
+    // row order follows product id order (oldest first).
+    private function productSections(object $s, $products): array
     {
-        $parentNames = DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->pluck('name', 'id');
-        $rows = [];
+        $parents = DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->get()->keyBy('id');
+        $sections = [];
         foreach ($products as $p) {
-            $desc = ($p->parent_id && isset($parentNames[$p->parent_id]) ? $parentNames[$p->parent_id].' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency);
-            $rows[] = ['id' => 'view:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
+            $par = $p->parent_id ? $parents->get($p->parent_id) : null;
+            $cat = trim((string) ($par ? $par->category : $p->category)) ?: 'Other';
+            $desc = ($par ? $par->name.' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency);
+            $sections[$cat][] = ['id' => 'view:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
+        }$out = [];
+        foreach ($sections as $cat => $rows) {
+            $out[] = ['title' => mb_substr($cat, 0, 24), 'rows' => $rows];
         }
 
-        return $rows;
+        return $out;
     }
 
-    private function sendList(object $s, string $phone, array $rows, string $body): void
+    private function sendList(object $s, string $phone, array $sections, string $body): void
     {
-        DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => $body], 'action' => ['button' => 'Browse products', 'sections' => [['title' => 'Products', 'rows' => $rows]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => $body], 'action' => ['button' => 'Browse products', 'sections' => $sections]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
     }
 
     private function menu(object $s, string $phone, int $page): void
     {
-        $products = $this->browseable($s)->orderBy('id')->offset($page * 9)->limit(10)->get();
-        $rows = $this->productRows($s, $products->take(9));
-        if ($products->count() > 9) {
-            $rows[] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
-        }if (! $rows) {
+        $products = $this->browseable($s)->orderByDesc('featured')->orderBy('id')->offset($page * 9)->limit(10)->get();
+        if (! $products->count()) {
             $this->send($s->id, $phone, 'No products available.');
 
             return;
-        }$this->sendList($s, $phone, $rows, 'Choose an item to add. Send CART or CHECKOUT.');
+        }$shown = $products->take(9);
+        $sections = $this->productSections($s, $shown);
+        if ($products->count() > 9) {
+            $sections[count($sections) - 1]['rows'][] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
+        }$this->sendList($s, $phone, $sections, 'Choose an item to add. Send CART or CHECKOUT.');
     }
 
     // Free-text product search: matches product and variant names plus variant
@@ -171,16 +180,17 @@ class Commerce
         $found = $this->browseable($s)
             ->where(fn ($q) => $q->where('name', 'like', $like)
                 ->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.name', 'like', $like)))
-            ->orderBy('id')->limit(10)->get();
+            ->orderByDesc('featured')->orderBy('id')->limit(10)->get();
         if (! $found->count()) {
             $this->send($s->id, $phone, 'No products match "'.$term.'". Send MENU to browse everything.');
 
             return;
-        }$rows = $this->productRows($s, $found->take(9));
+        }$shown = $found->take(9);
+        $sections = $this->productSections($s, $shown);
         $body = 'Results for "'.$term.'" — tap a product for details.';
         if ($found->count() > 9) {
-            $body = 'Top '.count($rows).' matches for "'.$term.'" — refine your search for more.';
-        }$this->sendList($s, $phone, $rows, $body);
+            $body = 'Top '.$shown->count().' matches for "'.$term.'" — refine your search for more.';
+        }$this->sendList($s, $phone, $sections, $body);
     }
 
     // Product detail card: photo (if any), name, description, price and stock
