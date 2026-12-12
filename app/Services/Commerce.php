@@ -143,7 +143,7 @@ class Commerce
         foreach ($products as $p) {
             $par = $p->parent_id ? $parents->get($p->parent_id) : null;
             $cat = trim((string) ($par ? $par->category : $p->category)) ?: 'Other';
-            $desc = ($par ? $par->name.' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency);
+            $desc = ($par ? $par->name.' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency).($p->type === 'physical' && $p->stock !== null && $p->stock <= 5 ? ' · Only '.$p->stock.' left' : '');
             $sections[$cat][] = ['id' => 'view:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
         }$out = [];
         foreach ($sections as $cat => $rows) {
@@ -172,14 +172,17 @@ class Commerce
         }$this->sendList($s, $phone, $sections, 'Choose an item to add. Send CART or CHECKOUT.');
     }
 
-    // Free-text product search: matches product and variant names plus variant
-    // parent names, so "shirt" finds "Shirt — Red / M".
+    // Free-text product search: matches name, description and category on the
+    // product plus the same fields on a variant's parent, so "cotton" finds
+    // "Men Cotton Tee" and "shirt" finds "Shirt — Red / M".
     private function search(object $s, string $phone, string $term): void
     {
         $like = '%'.addcslashes($term, '%_\\').'%';
         $found = $this->browseable($s)
             ->where(fn ($q) => $q->where('name', 'like', $like)
-                ->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.name', 'like', $like)))
+                ->orWhere('description', 'like', $like)
+                ->orWhere('category', 'like', $like)
+                ->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where(fn ($y) => $y->where('pp.name', 'like', $like)->orWhere('pp.description', 'like', $like)->orWhere('pp.category', 'like', $like))))
             ->orderByDesc('featured')->orderBy('id')->limit(10)->get();
         if (! $found->count()) {
             $this->send($s->id, $phone, 'No products match "'.$term.'". Send MENU to browse everything.');
@@ -191,6 +194,17 @@ class Commerce
         if ($found->count() > 9) {
             $body = 'Top '.$shown->count().' matches for "'.$term.'" — refine your search for more.';
         }$this->sendList($s, $phone, $sections, $body);
+    }
+
+    private function cartSubtotal(object $s, array $cart): int
+    {
+        $ids = array_keys($cart);
+        if (! $ids) {
+            return 0;
+        }
+
+        return (int) DB::table('products')->where('store_id', $s->id)->whereIn('id', $ids)->get()
+            ->sum(fn ($p) => $p->price * ($cart[$p->id] ?? 0));
     }
 
     // Product detail card: photo (if any), name, description, price and stock
@@ -283,7 +297,7 @@ class Commerce
                 } else {
                     $state['cart'][$p->id] = min(10, ($state['cart'][$p->id] ?? 0) + 1);
                     $state['step'] = 'browse';
-                    $caption = 'Added '.ProductName::for($p).'. Send MENU, CART, CLEAR or CHECKOUT.';
+                    $caption = 'Added '.ProductName::for($p).' ×'.$state['cart'][$p->id].'. Reply MORE or LESS + name to change quantity. Send CART or CHECKOUT.';
                     $url = $this->image($p);
                     if ($url) {
                         $this->sendImage($s->id, $phone, $url, $caption);
@@ -301,24 +315,28 @@ class Commerce
                     if ($p) {
                         $lines[] = ProductName::for($p).' × '.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
                     }
-                }$this->send($s->id, $phone, $lines ? implode("\n", $lines)."\nReply REMOVE <name> to delete an item, LESS <name> or MORE <name> to change quantity." : 'Your cart is empty. Send MENU.');
-            } elseif (preg_match('/^(remove|less|more)\s+(.{1,60})$/', $cmd, $m) && $state['cart']) {
-                $needle = trim($m[2]);
+                }$this->send($s->id, $phone, $lines ? implode("\n", $lines).'\nTotal: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency)."\nReply REMOVE <name> to delete an item, LESS <name> or MORE <name> to change quantity — or just MORE/LESS for the last item added." : 'Your cart is empty. Send MENU.');
+            } elseif (preg_match('/^(remove|less|more)(?:\s+(.{1,60}))?$/', $cmd, $m) && $state['cart']) {
+                $needle = trim((string) ($m[2] ?? ''));
                 $pid = null;
-                $exact = null;
-                $partial = null;
-                foreach ($state['cart'] as $id => $qty) {
-                    $prod = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
-                    if (! $prod) {
-                        continue;
-                    }$display = ProductName::for($prod);
-                    if (mb_strtolower($display) === $needle) {
-                        $exact = $id;
-                        break;
-                    }if ($partial === null && mb_stripos($display, $needle) !== false) {
-                        $partial = $id;
-                    }
-                }$pid = $exact ?? $partial;
+                if ($needle === '') {
+                    $pid = array_key_last($state['cart']);
+                } else {
+                    $exact = null;
+                    $partial = null;
+                    foreach ($state['cart'] as $id => $qty) {
+                        $prod = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
+                        if (! $prod) {
+                            continue;
+                        }$display = ProductName::for($prod);
+                        if (mb_strtolower($display) === $needle) {
+                            $exact = $id;
+                            break;
+                        }if ($partial === null && mb_stripos($display, $needle) !== false) {
+                            $partial = $id;
+                        }
+                    }$pid = $exact ?? $partial;
+                }
                 if ($pid === null) {
                     $this->send($s->id, $phone, 'No cart item matches "'.$needle.'". Send CART to see your items.');
                 } else {
@@ -379,13 +397,15 @@ class Commerce
                     $physical = DB::table('products')->where('store_id', $s->id)->whereIn('id', array_keys($state['cart']))->where('type', 'physical')->exists();
                     $state['method'] = $physical ? null : 'digital';
                     $state['step'] = $physical ? 'method' : 'email';
-                    $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Delivery fee: '.$this->amount($s->delivery_fee, $s->currency).'.' : 'Reply with your email for Paystack checkout.');
+                    $subtotal = $this->cartSubtotal($s, $state['cart']);
+                    $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Cart: '.$this->amount($subtotal, $s->currency).' + delivery fee '.$this->amount($s->delivery_fee, $s->currency).' if delivered.' : 'Reply with your email for Paystack checkout. Cart total: '.$this->amount($subtotal, $s->currency).'.');
                 }
             } elseif ($state['step'] === 'method') {
                 if (in_array($cmd, ['pickup', 'delivery'], true)) {
                     $state['method'] = $cmd;
                     $state['step'] = 'email';
-                    $this->send($s->id, $phone, 'Reply with your email for Paystack checkout.');
+                    $total = $this->cartSubtotal($s, $state['cart']) + ($cmd === 'delivery' ? $s->delivery_fee : 0);
+                    $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($total, $s->currency).'.');
                 } else {
                     $this->send($s->id, $phone, 'Please reply PICKUP or DELIVERY.');
                 }
@@ -415,7 +435,7 @@ class Commerce
                     $state['list_ctx'] = 'search:'.$term;
                     $this->search($s, $phone, $term);
                 } else {
-                    $this->send($s->id, $phone, 'Send MENU to browse, CART to review, CHECKOUT to pay, ORDERS for order history, or STATUS for your latest order.');
+                    $this->send($s->id, $phone, 'Send MENU to browse or type a product name to search. CART to review, CHECKOUT to pay, COUPON CODE for discounts, ORDERS for history, STATUS for your latest order.');
                 }
             }
             DB::table('conversations')->updateOrInsert(['store_id' => $s->id, 'phone' => $phone], ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'last_message_at' => now(), 'updated_at' => now(), 'created_at' => $row->created_at ?? now()]);
