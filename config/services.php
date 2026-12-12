@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'paystack' => ['platform_key' => env('PAYSTACK_PLATFORM_SECRET_KEY'), 'platform_webhook_secret' => env('PAYSTACK_PLATFORM_WEBHOOK_SECRET')],
+    'paystack' => ['platform_key' => env('PAYSTACK_PLATFORM_SECRET_KEY'), 'platform_webhook_secret' => env('PAYSTACK_PLATFORM_WEBHOOK_SECRET'), 'min_amount' => (int) env('PAYSTACK_MIN_AMOUNT', 10000)],
     'meta' => ['app_secret' => env('META_APP_SECRET'), 'verify_token' => env('META_VERIFY_TOKEN'), 'version' => env('META_API_VERSION', 'v24.0'), 'platform_phone_number_id' => env('PLATFORM_WHATSAPP_PHONE_ID'), 'platform_token' => env('PLATFORM_WHATSAPP_TOKEN')],
 
     /*

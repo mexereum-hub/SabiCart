@@ -40,7 +40,7 @@ class Worker
                     $updated = DB::table('store_orders')->where('id', $order->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
                     if ($updated) {
                         $stats['checkouts_initialized']++;
-                        DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Pay via Paystack: '.$url."\nOrder ".$order->reference.'. Payment must be verified before fulfillment.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+                        DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => 'Pay via Paystack: '.$url."\nOrder ".$order->reference.'. Payment must be verified before fulfillment.'], 'action' => ['buttons' => [['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
                     }
                 });
             } catch (\Throwable $e) {
@@ -99,7 +99,7 @@ class Worker
                 }
             }
 
-return;
+            return;
         }if ($event->kind === 'platform') {
             $this->platformEvent($body);
         }
@@ -182,7 +182,7 @@ return;
             }
         }
 
-return $r;
+        return $r;
     }
 
     private function platformEvent(array $body): void
@@ -235,7 +235,7 @@ return $r;
                     DB::table('billing_attempts')->where('id', $attempt->id)->update(['status' => 'paid', 'updated_at' => now()]);
                 }
 
-return $pending ? 'welcome' : 'receipt';
+                return $pending ? 'welcome' : 'receipt';
             });
             if ($receiptKind = $welcome) {
                 $owner = DB::table('users')->where('store_id', $storeId)->where('role', 'merchant')->orderBy('id')->first();
@@ -259,7 +259,7 @@ return $pending ? 'welcome' : 'receipt';
                 }
             }
 
-return;
+            return;
         }
         if (in_array($event, ['charge.dispute.create', 'charge.dispute.remedied', 'charge.dispute.resolve'], true)) {
             $this->disputeEvent($event, $data, $key);
@@ -368,17 +368,17 @@ return;
             return;
         }
         $order = DB::table('store_orders')->where('reference', $ref)->first();
-        $this->audit($order->store_id ?? null,'payment.refund_processed',$ref.':'.($d['status'] ?? '?'));
+        $this->audit($order->store_id ?? null, 'payment.refund_processed', $ref.':'.($d['status'] ?? '?'));
         if (! $order || $order->payment_status !== 'paid') {
             return;
         }
         $full = ($d['fully_refunded'] ?? false) || ! isset($d['amount']) || (int) $d['amount'] >= (int) $order->amount;
         if (! $full) {
-            $this->audit($order->store_id,'order.partial_refund',(string) $order->id);
+            $this->audit($order->store_id, 'order.partial_refund', (string) $order->id);
 
             return;
         }
-        DB::table('store_orders')->where('id',$order->id)->update(['payment_status' => 'refunded', 'updated_at' => now()]);
-        $this->audit($order->store_id,'order.payment_refunded',(string) $order->id);
+        DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'refunded', 'updated_at' => now()]);
+        $this->audit($order->store_id, 'order.payment_refunded', (string) $order->id);
     }
 }

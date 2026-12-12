@@ -303,7 +303,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         if (DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'featured' => 'nullable|boolean']);
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -320,8 +320,8 @@ class DashboardController extends Controller
 
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
             }
-        }$image = $r->hasFile('image') ? $r->file('image')->store('products/'.$s->id, 'public') : null;
-        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'category' => $v['category'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'featured' => $r->boolean('featured') ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
+        }[$image, $gallery] = $this->storePhotos($r, $s->id);
+        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'category' => $v['category'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'gallery' => $gallery, 'featured' => $r->boolean('featured') ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.created', $s->id);
 
         return back()->with('message', 'Product added.');
@@ -479,7 +479,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($p, 404);
-        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean', 'featured' => 'nullable|boolean']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -496,12 +496,13 @@ class DashboardController extends Controller
         }if ($r->has('featured')) {
             $upd['featured'] = $r->boolean('featured') ? 1 : 0;
         }
-        if ($r->hasFile('image')) {
-            $upd['image_path'] = $r->file('image')->store('products/'.$s->id, 'public');
+        if ($r->hasFile('photos')) {
+            $this->deleteProductImages($p);
+            [$upd['image_path'], $upd['gallery']] = $this->storePhotos($r, $s->id);
         } elseif ($r->boolean('remove_image')) {
-            if ($p->image_path) {
-                Storage::disk('public')->delete($p->image_path);
-            }$upd['image_path'] = null;
+            $this->deleteProductImages($p);
+            $upd['image_path'] = null;
+            $upd['gallery'] = null;
         }if ($p->type === 'digital' && $r->hasFile('file')) {
             $path = $r->file('file')->store('digital/'.$s->id, 'local');
             $scanner = new MalwareScanner;
@@ -565,6 +566,28 @@ class DashboardController extends Controller
         }$this->audit($r, 'product.duplicated', $s->id, (string) $id);
 
         return back()->with('message', 'Duplicated as "'.$copyName.'". Images and digital files are not copied — re-upload them via Edit.');
+    }
+
+    // Stores up to 4 product photos: first becomes the cover (image_path), the
+    // rest go to the gallery JSON column. Returns [cover_path, gallery_json].
+    private function storePhotos(Request $r, int $storeId): array
+    {
+        if (! $r->hasFile('photos')) {
+            return [null, null];
+        }$paths = [];
+        foreach (array_slice($r->file('photos'), 0, 4) as $f) {
+            $paths[] = $f->store('products/'.$storeId, 'public');
+        }
+
+        return [$paths[0] ?? null, count($paths) > 1 ? json_encode(array_slice($paths, 1), JSON_THROW_ON_ERROR) : null];
+    }
+
+    private function deleteProductImages(object $p): void
+    {
+        $paths = array_filter(array_merge([$p->image_path ?? null], json_decode((string) ($p->gallery ?? ''), true) ?: []));
+        foreach ($paths as $path) {
+            Storage::disk('public')->delete($path);
+        }
     }
 
     public function settings(Request $r)
@@ -782,5 +805,31 @@ class DashboardController extends Controller
         $this->audit($r, 'order.code_emailed', $s->id, (string) $id);
 
         return back()->with('message', 'Fulfillment code emailed to '.$o->email.'.');
+    }
+
+    // Merchant-triggered resend of the Paystack checkout link over WhatsApp.
+    // If the worker hasn't initialized checkout yet, do it inline so the link
+    // is guaranteed to exist before we message the customer.
+    public function orderPaymentLink(Request $r, int $id)
+    {
+        $s = $this->merchant($r);
+        $o = DB::table('store_orders')->where('store_id', $s->id)->where('id', $id)->first();
+        abort_unless($o && $o->payment_status === 'pending', 404);
+        $url = $o->checkout_url;
+        if (! $url) {
+            try {
+                $key = Paystack::key(config('services.paystack.platform_key'));
+                $data = Paystack::request($key, 'POST', '/transaction/initialize', ['email' => $o->email, 'amount' => $o->amount, 'currency' => $o->currency, 'reference' => $o->reference, 'callback_url' => url('/checkout/return')]);
+                $url = Paystack::checkoutUrl($data, $o->reference);
+                DB::table('store_orders')->where('id', $o->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
+            } catch (\Throwable $e) {
+                logger()->warning('checkout_manual_init_failed', ['reference' => $o->reference, 'error' => get_class($e)]);
+
+                return back()->withErrors(['payment_link' => 'Could not create a Paystack checkout link: '.mb_substr($e->getMessage(), 0, 200)]);
+            }
+        }DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $o->phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => 'Pay via Paystack: '.$url."\nOrder ".$o->reference.'. Payment must be verified before fulfillment.'], 'action' => ['buttons' => [['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+        $this->audit($r, 'order.payment_link_sent', $s->id, (string) $o->id);
+
+        return back()->with('message', 'Payment link queued for '.$o->phone.' on WhatsApp.');
     }
 }

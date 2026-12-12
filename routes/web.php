@@ -106,6 +106,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/orders/{id}/notify', [DashboardController::class, 'orderNotify']);
                 Route::post('/merchant/orders/{id}/tracking', [DashboardController::class, 'orderTracking']);
                 Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
+                Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
                 Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
             });
         });

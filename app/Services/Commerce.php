@@ -41,12 +41,31 @@ class Commerce
 
     private function image(object $p): ?string
     {
-        $path = $p->image_path;
-        if (! $path && ! empty($p->parent_id)) {
-            $path = DB::table('products')->where('id', $p->parent_id)->value('image_path');
+        $urls = $this->images($p);
+
+        return $urls[0] ?? null;
+    }
+
+    // All product photos as public URLs: primary image first, then gallery
+    // extras. Variants fall back to their parent's whole set.
+    private function images(object $p): array
+    {
+        $paths = $this->imagePaths($p);
+
+        return array_map(fn ($x) => url('/media/'.$x), $paths);
+    }
+
+    private function imagePaths(object $p): array
+    {
+        $paths = array_values(array_filter(array_merge([$p->image_path ?? null], json_decode((string) ($p->gallery ?? ''), true) ?: [])));
+        if (! $paths && ! empty($p->parent_id)) {
+            $par = DB::table('products')->where('id', $p->parent_id)->first(['image_path', 'gallery']);
+            if ($par) {
+                $paths = array_values(array_filter(array_merge([$par->image_path], json_decode((string) $par->gallery, true) ?: [])));
+            }
         }
 
-        return $path ? url('/media/'.$path) : null;
+        return $paths;
     }
 
     // A product with variant children is a grouping shell — only the variants
@@ -219,19 +238,28 @@ class Commerce
             return;
         }$name = ProductName::for($p);
         $price = $this->amount($p->price, $s->currency);
-        $url = $this->image($p);
-        if ($url) {
-            $this->sendImage($s->id, $phone, $url, $name.' — '.$price);
-        }$lines = [$name];
+        $stock = $p->type === 'physical' ? ($p->stock <= 5 ? 'Only '.$p->stock.' left' : 'In stock') : 'Digital download';
+        $lines = [$name];
         if (! empty($p->description)) {
             $lines[] = $p->description;
-        }$stock = $p->type === 'physical' ? ($p->stock <= 5 ? 'Only '.$p->stock.' left' : 'In stock') : 'Digital download';
-        $lines[] = $p->type.' · '.$price.' · '.$stock;
-        $this->sendButtons($s->id, $phone, implode("\n", $lines), [
+        }$lines[] = $p->type.' · '.$price.' · '.$stock;
+        $detailText = implode("\n", $lines);
+        $buttons = [
             ['type' => 'reply', 'reply' => ['id' => 'addv:'.$p->id, 'title' => 'Add to cart']],
             ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']],
             ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
-        ]);
+        ];
+        $urls = $this->images($p);
+        if ($urls) {
+            // Photos are the detail card: the first carries the full text, extras
+            // follow as a swipeable sequence, then the buttons.
+            $this->sendImage($s->id, $phone, $urls[0], $detailText);
+            foreach (array_slice($urls, 1) as $u) {
+                $this->sendImage($s->id, $phone, $u, $name);
+            }$this->sendButtons($s->id, $phone, $name.' — '.$price.' · '.$stock."\nTap Add to cart, Back or Menu.", $buttons);
+        } else {
+            $this->sendButtons($s->id, $phone, $detailText, $buttons);
+        }
     }
 
     public function message(object $s, array $m): void
@@ -297,12 +325,18 @@ class Commerce
                 } else {
                     $state['cart'][$p->id] = min(10, ($state['cart'][$p->id] ?? 0) + 1);
                     $state['step'] = 'browse';
-                    $caption = 'Added '.ProductName::for($p).' ×'.$state['cart'][$p->id].'. Reply MORE or LESS + name to change quantity. Send CART or CHECKOUT.';
+                    $body = 'Added '.ProductName::for($p).' ×'.$state['cart'][$p->id].'. Cart total: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency).'.';
+                    $buttons = [
+                        ['type' => 'reply', 'reply' => ['id' => 'cart', 'title' => 'View cart']],
+                        ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
+                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+                    ];
                     $url = $this->image($p);
                     if ($url) {
-                        $this->sendImage($s->id, $phone, $url, $caption);
+                        $this->sendImage($s->id, $phone, $url, $body);
+                        $this->sendButtons($s->id, $phone, 'Tap below to continue.', $buttons);
                     } else {
-                        $this->send($s->id, $phone, $caption);
+                        $this->sendButtons($s->id, $phone, $body, $buttons);
                     }
                 }
             } elseif ($cmd === 'clear') {
@@ -315,7 +349,16 @@ class Commerce
                     if ($p) {
                         $lines[] = ProductName::for($p).' × '.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
                     }
-                }$this->send($s->id, $phone, $lines ? implode("\n", $lines).'\nTotal: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency)."\nReply REMOVE <name> to delete an item, LESS <name> or MORE <name> to change quantity — or just MORE/LESS for the last item added." : 'Your cart is empty. Send MENU.');
+                }if (! $lines) {
+                    $this->send($s->id, $phone, 'Your cart is empty. Send MENU.');
+                } else {
+                    $body = implode("\n", $lines).'\nTotal: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency)."\nReply REMOVE <name> to delete, MORE/LESS to change quantity.";
+                    $this->sendButtons($s->id, $phone, $body, [
+                        ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
+                        ['type' => 'reply', 'reply' => ['id' => 'clear', 'title' => 'Clear cart']],
+                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+                    ]);
+                }
             } elseif (preg_match('/^(remove|less|more)(?:\s+(.{1,60}))?$/', $cmd, $m) && $state['cart']) {
                 $needle = trim((string) ($m[2] ?? ''));
                 $pid = null;
@@ -407,7 +450,11 @@ class Commerce
                     $total = $this->cartSubtotal($s, $state['cart']) + ($cmd === 'delivery' ? $s->delivery_fee : 0);
                     $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($total, $s->currency).'.');
                 } else {
-                    $this->send($s->id, $phone, 'Please reply PICKUP or DELIVERY.');
+                    $this->sendButtons($s->id, $phone, 'How would you like to receive your order?', [
+                        ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup']],
+                        ['type' => 'reply', 'reply' => ['id' => 'delivery', 'title' => 'Delivery']],
+                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Back to menu']],
+                    ]);
                 }
             } elseif ($state['step'] === 'email') {
                 if (! filter_var($raw, FILTER_VALIDATE_EMAIL) || strlen($raw) > 190) {
@@ -480,13 +527,23 @@ class Commerce
                 }
             }
         }$total = max(0, $total - $discount);
-        foreach ($items as $p) {
+        $minAmount = max(0, (int) config('services.paystack.min_amount', 10000));
+        if ($total < $minAmount) {
+            $this->send($s->id, $phone, 'Minimum order is '.$this->amount($minAmount, $s->currency).' — yours is '.$this->amount($total, $s->currency).'. Add more items or send MENU to browse.');
+            $state['step'] = 'browse';
+
+            return;
+        }foreach ($items as $p) {
             if ($p['type'] === 'physical') {
                 DB::table('products')->where('store_id', $s->id)->where('id', $p['id'])->decrement('stock', $p['quantity']);
             }
         }$ref = 'ord'.Str::lower(Str::random(30));
         DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
-        $this->send($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.');
+        $this->sendButtons($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.', [
+            ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
+            ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+        ]);
         $state = ['cart' => [], 'step' => 'browse'];
     }
 
