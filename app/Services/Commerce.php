@@ -14,6 +14,16 @@ class Commerce
         DB::table('outbound_messages')->insert(['store_id' => $store, 'phone' => $phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => $text]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
     }
 
+    private function sendImage(int $store, string $phone, string $url, string $caption): void
+    {
+        DB::table('outbound_messages')->insert(['store_id' => $store, 'phone' => $phone, 'payload' => json_encode(['type' => 'image', 'image' => ['link' => $url, 'caption' => mb_substr($caption, 0, 1024)]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function sendButtons(int $store, string $phone, string $body, array $buttons): void
+    {
+        DB::table('outbound_messages')->insert(['store_id' => $store, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => mb_substr($body, 0, 1024)], 'action' => ['buttons' => $buttons]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
     // Approved utility template send — bypasses the 24h window, so it goes straight to
     // the Graph API instead of the outbound queue. Template contract: body {{1}} = order
     // reference, {{2}} = fulfillment status text; name/language configured per store.
@@ -113,25 +123,91 @@ class Commerce
         return 'Order '.$o->reference.' is awaiting payment verification. '.($o->checkout_url ? 'Complete payment here: '.$o->checkout_url : 'Checkout is being prepared.').' Send STATUS to check again.';
     }
 
-    private function menu(object $s, string $phone, int $page): void
+    // Products a shopper may browse/buy: active, in stock (or digital), not a
+    // parent shell with variants, and — for variants — under an active parent.
+    private function browseable(object $s)
     {
-        $products = DB::table('products')->where('store_id', $s->id)->where('active', 1)
+        return DB::table('products')->where('store_id', $s->id)->where('active', 1)
             ->where(fn ($q) => $q->where('type', 'digital')->orWhere('stock', '>', 0))
             ->whereNotExists(fn ($q) => $q->select(DB::raw(1))->from('products as c')->whereColumn('c.parent_id', 'products.id'))
-            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.active', 1)))
-            ->orderBy('id')->offset($page * 9)->limit(10)->get();
+            ->where(fn ($q) => $q->whereNull('parent_id')->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.active', 1)));
+    }
+
+    private function productRows(object $s, $products): array
+    {
         $parentNames = DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->pluck('name', 'id');
         $rows = [];
-        foreach ($products->take(9) as $p) {
+        foreach ($products as $p) {
             $desc = ($p->parent_id && isset($parentNames[$p->parent_id]) ? $parentNames[$p->parent_id].' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency);
-            $rows[] = ['id' => 'add:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
-        }if ($products->count() > 9) {
+            $rows[] = ['id' => 'view:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
+        }
+
+        return $rows;
+    }
+
+    private function sendList(object $s, string $phone, array $rows, string $body): void
+    {
+        DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => $body], 'action' => ['button' => 'Browse products', 'sections' => [['title' => 'Products', 'rows' => $rows]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    private function menu(object $s, string $phone, int $page): void
+    {
+        $products = $this->browseable($s)->orderBy('id')->offset($page * 9)->limit(10)->get();
+        $rows = $this->productRows($s, $products->take(9));
+        if ($products->count() > 9) {
             $rows[] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
         }if (! $rows) {
             $this->send($s->id, $phone, 'No products available.');
 
             return;
-        }DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => 'Choose an item to add. Send CART or CHECKOUT.'], 'action' => ['button' => 'Browse products', 'sections' => [['title' => 'Products', 'rows' => $rows]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+        }$this->sendList($s, $phone, $rows, 'Choose an item to add. Send CART or CHECKOUT.');
+    }
+
+    // Free-text product search: matches product and variant names plus variant
+    // parent names, so "shirt" finds "Shirt — Red / M".
+    private function search(object $s, string $phone, string $term): void
+    {
+        $like = '%'.addcslashes($term, '%_\\').'%';
+        $found = $this->browseable($s)
+            ->where(fn ($q) => $q->where('name', 'like', $like)
+                ->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.name', 'like', $like)))
+            ->orderBy('id')->limit(10)->get();
+        if (! $found->count()) {
+            $this->send($s->id, $phone, 'No products match "'.$term.'". Send MENU to browse everything.');
+
+            return;
+        }$rows = $this->productRows($s, $found->take(9));
+        $body = 'Results for "'.$term.'" — tap a product for details.';
+        if ($found->count() > 9) {
+            $body = 'Top '.count($rows).' matches for "'.$term.'" — refine your search for more.';
+        }$this->sendList($s, $phone, $rows, $body);
+    }
+
+    // Product detail card: photo (if any), name, description, price and stock
+    // hint, then Add to cart / Back / Menu buttons. "Back" returns to whatever
+    // list the shopper came from (tracked in conversation state).
+    private function detail(object $s, string $phone, int $id): void
+    {
+        $p = $this->browseable($s)->where('id', $id)->first();
+        if (! $p) {
+            $this->send($s->id, $phone, 'Item unavailable. Send MENU.');
+
+            return;
+        }$name = ProductName::for($p);
+        $price = $this->amount($p->price, $s->currency);
+        $url = $this->image($p);
+        if ($url) {
+            $this->sendImage($s->id, $phone, $url, $name.' — '.$price);
+        }$lines = [$name];
+        if (! empty($p->description)) {
+            $lines[] = $p->description;
+        }$stock = $p->type === 'physical' ? ($p->stock <= 5 ? 'Only '.$p->stock.' left' : 'In stock') : 'Digital download';
+        $lines[] = $p->type.' · '.$price.' · '.$stock;
+        $this->sendButtons($s->id, $phone, implode("\n", $lines), [
+            ['type' => 'reply', 'reply' => ['id' => 'addv:'.$p->id, 'title' => 'Add to cart']],
+            ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+        ]);
     }
 
     public function message(object $s, array $m): void
@@ -181,10 +257,14 @@ class Commerce
                 $this->send($s->id, $phone, 'This store is currently unavailable. Please contact the merchant.');
             } elseif (in_array($cmd, ['menu', 'hi', 'hello', 'start'], true)) {
                 $state['step'] = 'browse';
+                $state['list_ctx'] = 'menu:0';
                 $this->menu($s, $phone, 0);
             } elseif (preg_match('/^page:(\d{1,4})$/', $cmd, $match)) {
+                $state['list_ctx'] = 'menu:'.(int) $match[1];
                 $this->menu($s, $phone, (int) $match[1]);
-            } elseif (preg_match('/^add:(\d+)$/', $cmd, $match)) {
+            } elseif (preg_match('/^view:(\d+)$/', $cmd, $match)) {
+                $this->detail($s, $phone, (int) $match[1]);
+            } elseif (preg_match('/^addv?:(\d+)$/', $cmd, $match)) {
                 $p = DB::table('products')->where('store_id', $s->id)->where('active', 1)->where('id', $match[1])->first();
                 if (! $p || ($p->type === 'physical' && $p->stock < 1) || ! $this->parentActive($p)) {
                     $this->send($s->id, $phone, 'Item unavailable. Send MENU.');
@@ -269,6 +349,19 @@ class Commerce
                         $this->send($s->id, $phone, 'Coupon '.$c->code.' applied — '.Coupon::describe($c, $s).'. Send CART to review or CHECKOUT to pay.');
                     }
                 }
+            } elseif ($cmd === 'back') {
+                $state['step'] = 'browse';
+                $ctx = (string) ($state['list_ctx'] ?? 'menu:0');
+                if (str_starts_with($ctx, 'menu:')) {
+                    $this->menu($s, $phone, (int) substr($ctx, 5));
+                } else {
+                    $term = str_starts_with($ctx, 'search:') ? substr($ctx, 7) : '';
+                    if ($term !== '') {
+                        $this->search($s, $phone, $term);
+                    } else {
+                        $this->menu($s, $phone, 0);
+                    }
+                }
             } elseif ($cmd === 'checkout') {
                 if (! $state['cart']) {
                     $this->send($s->id, $phone, 'Your cart is empty. Send MENU.');
@@ -307,7 +400,13 @@ class Commerce
                     $this->createOrder($s, $phone, $state);
                 }
             } else {
-                $this->send($s->id, $phone, 'Send MENU to browse, CART to review, CHECKOUT to pay, ORDERS for order history, or STATUS for your latest order.');
+                if (mb_strlen($raw) >= 2) {
+                    $term = mb_substr($raw, 0, 60);
+                    $state['list_ctx'] = 'search:'.$term;
+                    $this->search($s, $phone, $term);
+                } else {
+                    $this->send($s->id, $phone, 'Send MENU to browse, CART to review, CHECKOUT to pay, ORDERS for order history, or STATUS for your latest order.');
+                }
             }
             DB::table('conversations')->updateOrInsert(['store_id' => $s->id, 'phone' => $phone], ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'last_message_at' => now(), 'updated_at' => now(), 'created_at' => $row->created_at ?? now()]);
         });

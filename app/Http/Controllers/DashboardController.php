@@ -295,7 +295,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120']);
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -313,7 +313,7 @@ class DashboardController extends Controller
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
             }
         }$image = $r->hasFile('image') ? $r->file('image')->store('products/'.$s->id, 'public') : null;
-        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.created', $s->id);
 
         return back()->with('message', 'Product added.');
@@ -382,6 +382,7 @@ class DashboardController extends Controller
             $type = strtolower($cells[1] ?? '') ?: 'physical';
             $priceRaw = $cells[2] ?? '';
             $stockRaw = $cells[3] ?? '';
+            $desc = mb_substr(trim((string) ($cells[4] ?? '')), 0, 200);
             $err = null;
             $cents = null;
             $stock = null;
@@ -422,7 +423,7 @@ class DashboardController extends Controller
 
                 continue;
             }
-            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'description' => $desc !== '' ? $desc : null, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
             $added++;
             if ($type === 'digital') {
                 $digital++;
@@ -441,7 +442,7 @@ class DashboardController extends Controller
     {
         $this->merchant($r);
 
-        return response("name,type,price,stock\nSample mug,physical,25.00,10\nE-guide,digital,9.99,\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
+        return response("name,type,price,stock,description\nSample mug,physical,25.00,10,Ceramic mug, 350ml\nE-guide,digital,9.99,,Step-by-step ebook (PDF)\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
     }
 
     public function productUpdate(Request $r, int $id)
@@ -449,7 +450,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($p, 404);
-        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'image' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -459,6 +460,9 @@ class DashboardController extends Controller
         }if ($p->type === 'digital' && $v['active'] && ! $r->hasFile('file') && (! $p->file_path || $removingFile)) {
             return back()->withErrors(['active' => 'A visible digital product needs a file on record. Upload one or hide the product first.']);
         }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'active' => $v['active'], 'updated_at' => now()];
+        if ($r->has('description')) {
+            $upd['description'] = $v['description'] ?? null;
+        }
         if ($r->hasFile('image')) {
             $upd['image_path'] = $r->file('image')->store('products/'.$s->id, 'public');
         } elseif ($r->boolean('remove_image')) {
@@ -493,11 +497,11 @@ class DashboardController extends Controller
         abort_unless($p && $p->type === 'physical', 404);
         if (DB::table('products')->where('store_id', $s->id)->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product or variant before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
         $cents = isset($v['price']) && $v['price'] !== '' ? (int) round(((float) $v['price']) * 100) : (int) $p->price;
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero, or leave it blank to use the base price.'])->withInput();
-        }DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $p->id, 'name' => $v['name'], 'type' => 'physical', 'price' => $cents, 'stock' => $v['stock'], 'file_path' => null, 'image_path' => null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        }DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $p->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'type' => 'physical', 'price' => $cents, 'stock' => $v['stock'], 'file_path' => null, 'image_path' => null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.variant_created', $s->id, (string) $id);
 
         return back()->with('message', 'Variant "'.$v['name'].'" added to '.$p->name.'. Customers see it as '.$p->name.' — '.$v['name'].'.');
