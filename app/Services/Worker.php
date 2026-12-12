@@ -44,7 +44,8 @@ class Worker
                     }
                 });
             } catch (\Throwable $e) {
-                logger()->warning('checkout_initialization_failed', ['reference' => $order->reference, 'error' => get_class($e)]);
+                $detail = $e instanceof RequestException && $e->response ? $e->response->status().' '.mb_substr((string) $e->response->body(), 0, 300) : mb_substr($e->getMessage(), 0, 300);
+                logger()->warning('checkout_initialization_failed', ['reference' => $order->reference, 'error' => get_class($e), 'detail' => $detail]);
             }
         }
         foreach (DB::table('outbound_messages')->where('status', 'pending')->orderBy('id')->limit($messageBatch)->get() as $msg) {

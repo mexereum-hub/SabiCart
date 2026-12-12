@@ -823,9 +823,10 @@ class DashboardController extends Controller
                 $url = Paystack::checkoutUrl($data, $o->reference);
                 DB::table('store_orders')->where('id', $o->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
             } catch (\Throwable $e) {
-                logger()->warning('checkout_manual_init_failed', ['reference' => $o->reference, 'error' => get_class($e)]);
+                $detail = $e instanceof RequestException && $e->response ? $e->response->status().' '.mb_substr((string) $e->response->body(), 0, 300) : mb_substr($e->getMessage(), 0, 300);
+                logger()->warning('checkout_manual_init_failed', ['reference' => $o->reference, 'error' => get_class($e), 'detail' => $detail]);
 
-                return back()->withErrors(['payment_link' => 'Could not create a Paystack checkout link: '.mb_substr($e->getMessage(), 0, 200)]);
+                return back()->withErrors(['payment_link' => 'Could not create a Paystack checkout link: '.mb_substr($detail, 0, 200)]);
             }
         }DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $o->phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => 'Pay via Paystack: '.$url."\nOrder ".$o->reference.'. Payment must be verified before fulfillment.'], 'action' => ['buttons' => [['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'order.payment_link_sent', $s->id, (string) $o->id);
