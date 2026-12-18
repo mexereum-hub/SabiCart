@@ -5,6 +5,7 @@ use App\Http\Controllers\ActivationController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MfaController;
+use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\ResetController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\StorefrontController;
@@ -68,6 +69,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/stores/{id}/activation', [DashboardController::class, 'sendActivation']);
         Route::post('/admin/stores/{id}/subscription/cancel', [DashboardController::class, 'subscriptionForceCancel']);
         Route::post('/admin/stores/{id}/subscription/comp', [DashboardController::class, 'subscriptionComp']);
+        Route::post('/admin/stores/{id}/verification/approve', [DashboardController::class, 'storeApproveVerification']);
+        Route::post('/admin/settings/korapay', [DashboardController::class, 'saveKorapay']);
         Route::post('/admin/billing/{id}/verify', [DashboardController::class, 'billingVerify']);
         Route::post('/admin/billing/{id}/fail', [DashboardController::class, 'billingFail']);
         Route::post('/admin/plans', [DashboardController::class, 'planCreate']);
@@ -85,6 +88,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
         Route::post('/activate', [ActivationController::class, 'verify'])->middleware('throttle:5,1');
         Route::middleware('activated')->group(function () {
+            Route::get('/merchant/onboarding', [OnboardingController::class, 'form'])->name('onboarding');
+            Route::post('/merchant/onboarding', [OnboardingController::class, 'save'])->middleware('throttle:20,1');
+            Route::post('/merchant/onboarding/verification', [OnboardingController::class, 'retry'])->middleware('throttle:10,1');
+            Route::middleware('onboarded')->group(function () {
             Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
             Route::post('/merchant/subscription', [BillingController::class, 'start']);
             Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
@@ -110,6 +117,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
                 Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
                 Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
+            });
             });
         });
     });

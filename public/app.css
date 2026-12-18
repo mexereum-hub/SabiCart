@@ -99,3 +99,46 @@ h1,h2{overflow-wrap:anywhere}
 .bar-col small{font-size:10px;color:#547069;margin-top:4px;white-space:nowrap}
 [hidden]{display:none!important}.check{display:flex;align-items:center;gap:8px;font-weight:400;margin-top:8px}.check input{width:auto;min-height:0;margin:0}
 .storefront-link{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;padding:12px 14px;background:#f3f7f4;border:1px solid #dce5df;border-radius:6px}.storefront-link code{font-size:13px;color:#172421;overflow-wrap:anywhere;min-width:0;flex:1 1 220px}.storefront-link button{min-height:36px;padding:6px 12px}
+
+/* Store setup, verification and storefront colour picker */
+.field-wide{grid-column:1/-1;min-width:0}
+.field-label{display:grid;gap:4px;font-size:13px;font-weight:650;color:#30473e}
+.field-label small,.field-label .muted-inline{font-weight:400}
+.muted-inline{color:#718178;font-size:12px;font-weight:400}
+.check-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px 12px;margin-top:6px}
+.check-grid .check{margin-top:0;align-items:center;font-size:13px;min-width:0}
+.check-grid .check.is-home{font-weight:700;color:#146c55}
+.consent-check{margin-top:14px;font-weight:400;align-items:flex-start;gap:9px;line-height:1.45}
+.consent-check input{margin-top:2px;flex:0 0 auto}
+.color-row{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-top:6px}
+.color-row input[type=color]{width:54px;height:44px;min-height:44px;padding:3px;border-radius:8px;cursor:pointer;flex:0 0 auto}
+.color-presets{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.color-preset{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:5px 10px 5px 7px;border:1px solid #cbdad0;border-radius:999px;background:#fff;color:#30473e;font-size:12px;font-weight:600;justify-self:auto}
+.color-preset:hover{background:#f3f7f4}
+.color-preset.is-active{border-color:#146c55;box-shadow:0 0 0 1px #146c55;background:#f0f6f2}
+.color-dot,.swatch{display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.15);vertical-align:middle;flex:0 0 auto}
+.swatch{width:14px;height:14px;border-radius:3px;margin-right:6px}
+.sf-theme-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;padding:12px 14px;border:1px solid #dce5df;border-radius:10px;background:#fff;max-width:460px}
+.sf-preview-avatar{width:38px;height:38px;flex:0 0 38px;border-radius:11px;background:var(--sf-brand);color:var(--sf-on-brand);display:inline-grid;place-items:center;font-weight:800;font-size:17px}
+.sf-preview-copy{display:grid;min-width:0;flex:1 1 120px}
+.sf-preview-copy strong{font-size:14px;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sf-preview-copy small{color:#718178;font-size:11px;letter-spacing:.04em;text-transform:uppercase}
+.sf-preview-btn{display:inline-flex;align-items:center;min-height:34px;padding:7px 13px;border-radius:9px;background:var(--sf-brand);color:var(--sf-on-brand);font-size:12px;font-weight:750}
+.choice-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 4px}
+.choice{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border:1px solid #cbdad0;border-radius:8px;background:#fff;font-weight:400;cursor:pointer}
+.choice:has(input:checked){border-color:#146c55;box-shadow:0 0 0 1px #146c55;background:#f3f7f4}
+.choice input{width:auto;min-height:0;margin:3px 0 0;flex:0 0 auto}
+.choice span{display:grid;gap:3px;min-width:0}
+.choice strong{font-size:13px;color:#172421}
+.choice small{color:#718178;font-size:12px;line-height:1.4;margin:0}
+.form-submit{display:flex;justify-content:flex-start;margin-top:4px}
+.summary-value{max-width:60ch;text-align:right;overflow-wrap:anywhere}
+.verification-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:16px;padding:12px 14px;background:#f3f7f4;border:1px solid #dce5df;border-radius:6px;font-size:13px}
+.verification-line .swatch{width:16px;height:16px;border-radius:4px}
+@media(max-width:600px){
+ .choice-grid{grid-template-columns:1fr}
+ .compact-list>div{flex-wrap:wrap}
+ .compact-list>div>span:last-child,.summary-value{text-align:left;max-width:none;white-space:normal}
+ .sf-preview-btn{margin-left:48px}
+ .check-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+}

@@ -1,4 +1,5 @@
 @php($shopUrl = url('/s/'.($store->slug ?: $store->id)))
+@php($sfTheme = \App\Services\StorefrontTheme::palette($store))
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,10 +7,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>@yield('title', $store->name) · {{ $store->name }}</title>
 <meta name="description" content="Shop {{ $store->name }} online, build a cart and finish your order on WhatsApp.">
-<meta name="theme-color" content="#0f5a43">
+<meta name="theme-color" content="{{ $sfTheme['brand'] }}">
 <link rel="icon" type="image/svg+xml" href="{{ asset('branding/sabicart-icon.svg') }}">
 <link rel="alternate icon" href="{{ asset('favicon.ico') }}">
-<link rel="stylesheet" href="{{ asset('storefront.css') }}?v=20261218-2">
+<link rel="stylesheet" href="{{ asset('storefront.css') }}?v=20261219-1">
+<style>:root{--sf-brand:{{ $sfTheme['brand'] }};--sf-brand-dark:{{ $sfTheme['brand_dark'] }};--sf-brand-soft:{{ $sfTheme['brand_soft'] }};--sf-brand-ink:{{ $sfTheme['brand_ink'] }};--sf-on-brand:{{ $sfTheme['on_brand'] }};}</style>
 @stack('head')
 </head>
 <body>

@@ -6,7 +6,9 @@ use App\Models\User;
 use App\Services\Activation;
 use App\Services\Billing;
 use App\Services\Commerce;
+use App\Services\EnvFile;
 use App\Services\Health;
+use App\Services\Korapay;
 use App\Services\MalwareScanner;
 use App\Services\OrderCancel;
 use App\Services\OrderCode;
@@ -14,9 +16,11 @@ use App\Services\OrderItems;
 use App\Services\Paystack;
 use App\Services\Shipping;
 use App\Services\Storefront;
+use App\Services\StorefrontTheme;
 use App\Services\Worker;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -70,7 +74,7 @@ class DashboardController extends Controller
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
         $v = $r->validate(['name' => 'required|string|max:100', 'owner_name' => 'required|string|max:100', 'email' => 'required|email|max:190|unique:users,email', 'phone' => 'nullable|string|digits_between:6,20', 'password' => 'required|string|min:12|max:128', 'currency' => 'required|in:NGN,GHS,ZAR,KES,USD', 'phone_number_id' => 'nullable|digits_between:3,30|unique:stores,phone_number_id', 'whatsapp_token' => 'nullable|string|max:2000', 'whatsapp_number' => 'nullable|digits_between:6,20']);
         $ownerId = DB::transaction(function () use ($r, $v) {
-            $store = ['name' => $v['name'], 'slug' => Storefront::uniqueSlug($v['name']), 'currency' => $v['currency'], 'status' => 'pending', 'phone_number_id' => $v['phone_number_id'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'created_at' => now(), 'updated_at' => now()];
+            $store = ['name' => $v['name'], 'slug' => Storefront::uniqueSlug($v['name']), 'currency' => $v['currency'], 'status' => 'pending', 'phone_number_id' => $v['phone_number_id'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'storefront_color' => StorefrontTheme::DEFAULT, 'onboarding_required' => 1, 'created_at' => now(), 'updated_at' => now()];
             if (! empty($v['whatsapp_token'])) {
                 $store['whatsapp_token'] = Crypt::encryptString($v['whatsapp_token']);
             }$id = DB::table('stores')->insertGetId($store);
@@ -81,7 +85,7 @@ class DashboardController extends Controller
         });
         $code = (new Activation)->issue(User::find($ownerId));
 
-        return back()->with('message', 'Store and owner created. Activation code '.$code.' was sent to '.$v['email'].'. Share it if email/WhatsApp delivery is not configured. Configure the subscription before accepting orders.');
+        return back()->with('message', 'Store and owner created. Activation code '.$code.' was sent to '.$v['email'].'. Share it if email/WhatsApp delivery is not configured. After activating, the owner completes store setup (address, delivery regions, storefront colour and Korapay verification) before configuring a subscription.');
     }
 
     public function sendActivation(Request $r, int $id)
@@ -618,7 +622,7 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60']);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/']], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
         $stateRaw = trim((string) ($v['state'] ?? ''));
         $state = $stateRaw === '' ? null : Shipping::normalize($stateRaw);
         if ($stateRaw !== '' && $state === null) {
@@ -636,10 +640,63 @@ class DashboardController extends Controller
         }
         $ship = array_values(array_unique($ship));
         sort($ship);
-        DB::table('stores')->where('id', $s->id)->update(['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'updated_at' => now()]);
+        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'updated_at' => now()];
+        // Preserve address/colour for older clients that only post the
+        // fulfilment fields above.
+        if ($r->exists('address')) {
+            $address = trim((string) ($v['address'] ?? ''));
+            $upd['address'] = $address === '' ? null : $address;
+        }
+        if ($r->exists('storefront_color') && trim((string) ($v['storefront_color'] ?? '')) !== '') {
+            $upd['storefront_color'] = StorefrontTheme::normalize((string) $v['storefront_color']) ?? StorefrontTheme::DEFAULT;
+        }
+        DB::table('stores')->where('id', $s->id)->update($upd);
         $this->audit($r, 'store.settings', $s->id);
 
         return back()->with('message', $state === null ? 'Settings saved. Delivery state not set — delivery orders are accepted from every state until you choose yours.' : 'Settings saved. Delivery orders are accepted from '.implode(', ', array_merge([$state], $ship)).'.');
+    }
+
+    // Superadmin can add or replace the Korapay key after first-run setup
+    // without editing .env by hand (shared hosting friendly).
+    public function saveKorapay(Request $r, EnvFile $env)
+    {
+        $this->admin($r);
+        $key = trim((string) $r->input('korapay_key'));
+        if ($key === '' || ! Korapay::keyAllowed($key)) {
+            return back()->withErrors(['korapay_key' => 'A Korapay LIVE secret key must start with sk_live_ (sk_test_ keys only work when APP_ENV=local).'])->withInput($r->except('korapay_key'));
+        }
+        try {
+            $env->set(['KORAPAY_SECRET_KEY' => $key]);
+        } catch (\RuntimeException $e) {
+            return back()->withErrors(['korapay_key' => 'Could not write the .env file ('.$e->getMessage().'). The Korapay key was not saved.'])->withInput($r->except('korapay_key'));
+        }
+        Artisan::call('config:clear');
+        $this->audit($r, 'platform.korapay_key_updated');
+
+        return back()->with('message', 'Korapay verification key saved. New KYB/KYC checks use it immediately.');
+    }
+
+    public function storeApproveVerification(Request $r, int $id)
+    {
+        $this->admin($r);
+        $store = DB::table('stores')->where('id', $id)->first();
+        abort_unless($store, 404);
+        if (($store->verification_status ?? '') === 'verified') {
+            return back()->with('message', 'Store verification is already approved.');
+        }
+        if (! $store->verification_type) {
+            return back()->withErrors(['verification' => 'The merchant has not submitted business or identity details yet.']);
+        }
+        DB::table('stores')->where('id', $id)->update([
+            'verification_status' => 'verified',
+            'verification_message' => 'Approved manually by platform administrator '.now()->toDateTimeString().'.',
+            'verification_checked_at' => now(),
+            'onboarded_at' => $store->onboarded_at ?: now(),
+            'updated_at' => now(),
+        ]);
+        $this->audit($r, 'store.verification_approved', $id);
+
+        return back()->with('message', 'Store verification marked as verified.');
     }
 
     public function orderShow(Request $r, int $id)

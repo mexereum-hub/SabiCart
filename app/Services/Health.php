@@ -33,6 +33,8 @@ class Health {
    'stores_active' => DB::table('stores')->where('status', 'active')->count(),
    'stores_suspended' => DB::table('stores')->where('status', 'suspended')->count(),
    'stores_pending' => DB::table('stores')->where('status', 'pending')->count(),
+   'verifications_pending' => DB::table('stores')->where('verification_status', 'pending')->count(),
+   'verifications_failed' => DB::table('stores')->where('verification_status', 'failed')->count(),
   ];
  }
  // Human-readable issue lines for the digest; empty array = all clear.
@@ -61,6 +63,9 @@ class Health {
   }
   if ($h['subs_expiring_7d']) {
    $out[] = $h['subs_expiring_7d'].' subscription(s) expire within 7 days — renewal reminders already go out automatically.';
+  }
+  if ($h['verifications_pending'] ?? 0) {
+   $out[] = $h['verifications_pending'].' store verification(s) pending manual review — see /admin#stores.';
   }
 
   return $out;

@@ -24,6 +24,13 @@
    <div class="subtle">Paystack webhook URL: <code>{{ $paystack_url }}</code></div>
   </section>
   <section>
+   <div class="section-head"><h2>Korapay (KYB / KYC verification)</h2></div>
+   <p>Used only to verify merchants' CAC numbers (KYB) and BVNs (KYC). Customer and subscription payments stay on Paystack. Leave blank to keep the value already in <code>.env</code>; a super administrator can also add or replace this key later from the admin dashboard.</p>
+   <div class="form-grid">
+    <label>Korapay live secret key<input type="text" name="korapay_key" placeholder="sk_live_..." autocomplete="off"><small>Found in your Kora dashboard under API keys. Must start with sk_live_.</small></label>
+   </div>
+  </section>
+  <section>
    <div class="section-head"><h2>Meta / WhatsApp</h2></div>
    <p>Used to verify WhatsApp webhooks and send platform messages. Leave a field blank to keep the value already in <code>.env</code>.</p>
    <div class="form-grid">
