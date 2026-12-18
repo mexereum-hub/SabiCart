@@ -4,12 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Activation;
+use App\Services\Billing;
 use App\Services\Commerce;
 use App\Services\Health;
 use App\Services\MalwareScanner;
+use App\Services\OrderCancel;
 use App\Services\OrderCode;
 use App\Services\OrderItems;
 use App\Services\Paystack;
+use App\Services\Shipping;
 use App\Services\Storefront;
 use App\Services\Worker;
 use Illuminate\Http\Client\RequestException;
@@ -44,9 +47,21 @@ class DashboardController extends Controller
     {
         $this->admin($r);
         $owners = DB::table('users')->select('store_id', DB::raw('min(id) as owner_id'))->where('role', 'merchant')->groupBy('store_id');
-        $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
+        $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as gross_paid'), DB::raw('coalesce(sum(commission_amount),0) as commission_earned'), DB::raw('coalesce(sum(amount - commission_amount),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
+        $subscriptionRevenue = DB::table('billing_attempts')->where('status', 'paid')->select('currency', DB::raw('sum(amount) as total'))->groupBy('currency')->get();
+        $commissionRevenue = DB::table('store_orders')->where('payment_status', 'paid')->where('commission_amount', '>', 0)->select('currency', DB::raw('sum(commission_amount) as total'))->groupBy('currency')->get();
+        $totals = [];
+        foreach ([$subscriptionRevenue, $commissionRevenue] as $rows) {
+            foreach ($rows as $row) {
+                $totals[$row->currency] = ($totals[$row->currency] ?? 0) + (int) $row->total;
+            }
+        }
+        $totalEarnings = [];
+        foreach ($totals as $currency => $total) {
+            $totalEarnings[] = (object) ['currency' => $currency, 'total' => $total];
+        }
 
-        return view('admin', ['stores' => DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'))->orderByDesc('stores.id')->paginate(5, ['*'], 'stores_page'), 'plans' => DB::table('plans')->orderBy('name')->get(), 'orders' => DB::table('store_orders')->count(), 'recentOrders' => DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name')->orderByDesc('store_orders.id')->paginate(5, ['*'], 'orders_page'), 'paid' => DB::table('store_orders')->where('payment_status', 'paid')->count(), 'subscriptionRevenue' => DB::table('billing_attempts')->where('status', 'paid')->select('currency', DB::raw('sum(amount) as total'))->groupBy('currency')->get(), 'pendingEvents' => DB::table('webhook_events')->where('status', 'pending')->count(), 'failedEvents' => DB::table('webhook_events')->where('status', 'failed')->count(), 'pendingCheckouts' => DB::table('billing_attempts')->join('stores', 'stores.id', '=', 'billing_attempts.store_id')->join('plans', 'plans.id', '=', 'billing_attempts.plan_id')->where('billing_attempts.status', 'pending')->select('billing_attempts.*', 'stores.name as store_name', 'plans.name as plan_name')->orderByDesc('billing_attempts.id')->paginate(10, ['*'], 'checkouts_page'), 'failedList' => DB::table('webhook_events')->where('status', 'failed')->select('id', 'kind', 'store_id', 'attempts', 'updated_at')->orderByDesc('id')->paginate(5, ['*'], 'failed_page'), 'failedMessages' => DB::table('outbound_messages')->join('stores', 'stores.id', '=', 'outbound_messages.store_id')->where('outbound_messages.status', 'failed')->select('outbound_messages.*', 'stores.name as store_name')->orderByDesc('outbound_messages.id')->paginate(5, ['*'], 'messages_page'), 'audit' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')->select('audit_logs.*', 'users.name as actor')->orderByDesc('audit_logs.id')->paginate(5, ['*'], 'audit_page')]);
+        return view('admin', ['stores' => DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'))->orderByDesc('stores.id')->paginate(5, ['*'], 'stores_page'), 'plans' => DB::table('plans')->orderBy('name')->get(), 'orders' => DB::table('store_orders')->count(), 'recentOrders' => DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name')->orderByDesc('store_orders.id')->paginate(5, ['*'], 'orders_page'), 'paid' => DB::table('store_orders')->where('payment_status', 'paid')->count(), 'subscriptionRevenue' => $subscriptionRevenue, 'commissionRevenue' => $commissionRevenue, 'totalEarnings' => $totalEarnings, 'pendingEvents' => DB::table('webhook_events')->where('status', 'pending')->count(), 'failedEvents' => DB::table('webhook_events')->where('status', 'failed')->count(), 'pendingCheckouts' => DB::table('billing_attempts')->join('stores', 'stores.id', '=', 'billing_attempts.store_id')->join('plans', 'plans.id', '=', 'billing_attempts.plan_id')->where('billing_attempts.status', 'pending')->select('billing_attempts.*', 'stores.name as store_name', 'plans.name as plan_name')->orderByDesc('billing_attempts.id')->paginate(10, ['*'], 'checkouts_page'), 'failedList' => DB::table('webhook_events')->where('status', 'failed')->select('id', 'kind', 'store_id', 'attempts', 'updated_at')->orderByDesc('id')->paginate(5, ['*'], 'failed_page'), 'failedMessages' => DB::table('outbound_messages')->join('stores', 'stores.id', '=', 'outbound_messages.store_id')->where('outbound_messages.status', 'failed')->select('outbound_messages.*', 'stores.name as store_name')->orderByDesc('outbound_messages.id')->paginate(5, ['*'], 'messages_page'), 'audit' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')->select('audit_logs.*', 'users.name as actor')->orderByDesc('audit_logs.id')->paginate(5, ['*'], 'audit_page')]);
     }
 
     public function onboard(Request $r)
@@ -280,8 +295,12 @@ class DashboardController extends Controller
         $products = $productQuery->orderByDesc('id')->paginate(5, ['*'], 'products_page')->withQueryString();
         $variants = DB::table('products')->where('store_id', $s->id)->whereIn('parent_id', $products->getCollection()->pluck('id')->all())->orderByDesc('id')->get();
         $products->setCollection($products->getCollection()->concat($variants)->values());
+        $paidTotals = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->selectRaw('count(*) as paid_count, coalesce(sum(amount),0) as gross, coalesce(sum(commission_amount),0) as commission')->first();
+        $paidTotal = (int) ($paidTotals->gross ?? 0);
+        $commissionTotal = (int) ($paidTotals->commission ?? 0);
+        $netTotal = $paidTotal - $commissionTotal;
 
-        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->count(), 'paidTotal' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->sum('amount'), 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
+        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
     }
 
     private function topProducts(int $storeId): array
@@ -599,11 +618,28 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20']);
-        DB::table('stores')->where('id', $s->id)->update(['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'updated_at' => now()]);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60']);
+        $stateRaw = trim((string) ($v['state'] ?? ''));
+        $state = $stateRaw === '' ? null : Shipping::normalize($stateRaw);
+        if ($stateRaw !== '' && $state === null) {
+            return back()->withErrors(['state' => 'Choose your state from the list.'])->withInput();
+        }
+        $ship = [];
+        foreach ((array) ($v['ship_states'] ?? []) as $shipRaw) {
+            $normalized = Shipping::normalize((string) $shipRaw);
+            if ($normalized === null) {
+                return back()->withErrors(['ship_states' => 'Choose ship-to states from the list.'])->withInput();
+            }
+            if ($state !== null && $normalized !== $state) {
+                $ship[] = $normalized;
+            }
+        }
+        $ship = array_values(array_unique($ship));
+        sort($ship);
+        DB::table('stores')->where('id', $s->id)->update(['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'updated_at' => now()]);
         $this->audit($r, 'store.settings', $s->id);
 
-        return back()->with('message', 'Settings saved.');
+        return back()->with('message', $state === null ? 'Settings saved. Delivery state not set — delivery orders are accepted from every state until you choose yours.' : 'Settings saved. Delivery orders are accepted from '.implode(', ', array_merge([$state], $ship)).'.');
     }
 
     public function orderShow(Request $r, int $id)
@@ -628,7 +664,7 @@ class DashboardController extends Controller
     public function adminOrders(Request $r)
     {
         $this->admin($r);
-        $q = DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.phone', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name');
+        $q = DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.phone', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.commission_amount', 'store_orders.commission_bps', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name');
         $term = mb_substr(trim((string) $r->query('q', '')), 0, 80);
         if ($term !== '') {
             $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term).'%';
@@ -655,23 +691,11 @@ class DashboardController extends Controller
         abort_unless($o, 404);
         if ($o->payment_status !== 'pending') {
             return back()->withErrors(['order' => 'Only unpaid pending orders can be cancelled — paid orders need a refund through Paystack.']);
-        }$released = DB::transaction(function () use ($o) {
-            $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
-            if (! $cur || $cur->payment_status !== 'pending') {
-                return 0;
-            }DB::table('store_orders')->where('id', $o->id)->update(['payment_status' => 'cancelled', 'updated_at' => now()]);
-            $n = 0;
-            foreach (OrderItems::for($cur) as $item) {
-                if ($item['type'] === 'physical' && $item['id'] > 0) {
-                    $n += DB::table('products')->where('store_id', $o->store_id)->where('id', $item['id'])->increment('stock', $item['quantity']);
-                }
-            }if ($cur->coupon_code) {
-                DB::table('coupons')->where('store_id', $o->store_id)->where('code', $cur->coupon_code)->where('used_count', '>', 0)->decrement('used_count');
-            }
-
-            return $n;
-        });
-        $this->audit($r, 'order.cancelled', $o->store_id, (string) $o->id);
+        }
+        $released = OrderCancel::pending($o, $r->user()->id, 'admin');
+        if ($released === null) {
+            return back()->withErrors(['order' => 'This order changed state while cancelling — refresh and try again.']);
+        }
 
         return back()->with('message', 'Order '.$o->reference.' cancelled'.($released ? ' and stock for '.$released.' item(s) released' : '').'. If the customer pays the old checkout link later, contact support — the payment will not fulfill this order.');
     }

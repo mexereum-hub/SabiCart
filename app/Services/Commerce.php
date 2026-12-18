@@ -323,6 +323,7 @@ class Commerce
                     $this->send($s->id, $phone, 'That storefront checkout has expired or its items are no longer available. Open the store again and tap Checkout.');
                 } else {
                     $state['cart'] = $cart;
+                    unset($state['email'], $state['address'], $state['delivery_state']);
                     $physical = DB::table('products')->where('store_id', $s->id)->whereIn('id', array_keys($cart))->where('type', 'physical')->exists();
                     $state['method'] = $physical ? null : 'digital';
                     $state['step'] = $physical ? 'method' : 'email';
@@ -478,6 +479,7 @@ class Commerce
                 } else {
                     $physical = DB::table('products')->where('store_id', $s->id)->whereIn('id', array_keys($state['cart']))->where('type', 'physical')->exists();
                     $state['method'] = $physical ? null : 'digital';
+                    unset($state['address'], $state['delivery_state']);
                     $state['step'] = $physical ? 'method' : 'email';
                     $subtotal = $this->cartSubtotal($s, $state['cart']);
                     $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Cart: '.$this->amount($subtotal, $s->currency).' + delivery fee '.$this->amount($s->delivery_fee, $s->currency).' if delivered.' : 'Reply with your email for Paystack checkout. Cart total: '.$this->amount($subtotal, $s->currency).'.');
@@ -485,35 +487,68 @@ class Commerce
             } elseif ($state['step'] === 'method') {
                 if (in_array($cmd, ['pickup', 'delivery'], true)) {
                     $state['method'] = $cmd;
-                    $state['step'] = 'email';
-                    $total = $this->cartSubtotal($s, $state['cart']) + ($cmd === 'delivery' ? $s->delivery_fee : 0);
-                    $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($total, $s->currency).'.');
+                    unset($state['address'], $state['delivery_state']);
+                    $this->afterMethod($s, $phone, $state);
                 } else {
-                    $this->sendButtons($s->id, $phone, 'How would you like to receive your order?', [
-                        ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup']],
-                        ['type' => 'reply', 'reply' => ['id' => 'delivery', 'title' => 'Delivery']],
-                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Back to menu']],
-                    ]);
+                    $this->askMethod($s, $phone);
                 }
             } elseif ($state['step'] === 'email') {
                 if (! filter_var($raw, FILTER_VALIDATE_EMAIL) || strlen($raw) > 190) {
                     $this->send($s->id, $phone, 'Enter a valid email address.');
                 } else {
                     $state['email'] = $raw;
-                    if ($state['method'] === 'delivery') {
-                        $state['step'] = 'address';
-                        $this->send($s->id, $phone, 'Reply with your full delivery address.');
+                    $this->afterEmail($s, $phone, $state);
+                }
+            } elseif ($state['step'] === 'state') {
+                if (in_array($cmd, ['pickup', 'delivery'], true)) {
+                    $state['method'] = $cmd;
+                    unset($state['address'], $state['delivery_state']);
+                    $this->afterMethod($s, $phone, $state);
+                } elseif (in_array($cmd, ['menu', 'cancel'], true)) {
+                    $state['step'] = 'browse';
+                    $this->send($s->id, $phone, 'Checkout paused — your cart is saved. Send CART to review or CHECKOUT to try again.');
+                } else {
+                    $picked = Shipping::normalize($raw);
+                    if ($picked === null) {
+                        $this->send($s->id, $phone, 'We could not recognise that state. '.Shipping::shopperPrompt($s));
+                    } elseif (! Shipping::serviceable($s, $picked)) {
+                        $this->declineDelivery($s, $phone, $state, $picked);
                     } else {
-                        $this->createOrder($s, $phone, $state);
+                        $state['delivery_state'] = $picked;
+                        $state['step'] = 'address';
+                        $this->send($s->id, $phone, 'Great — we deliver to '.$picked.'. Reply with your full delivery address: street, area and city.');
                     }
                 }
             } elseif ($state['step'] === 'address') {
-                $words = preg_split('/\s+/', $raw);
-                if (mb_strlen($raw) < 8 || mb_strlen($raw) > 400 || count($words) < 2) {
-                    $this->send($s->id, $phone, 'Please provide a full delivery address — street, area and city (a few words).');
+                if (in_array($cmd, ['pickup', 'delivery'], true)) {
+                    $state['method'] = $cmd;
+                    unset($state['address'], $state['delivery_state']);
+                    $this->afterMethod($s, $phone, $state);
+                } elseif (in_array($cmd, ['menu', 'cancel'], true)) {
+                    $state['step'] = 'browse';
+                    $this->send($s->id, $phone, 'Checkout paused — your cart is saved. Send CART to review or CHECKOUT to try again.');
                 } else {
-                    $state['address'] = $raw;
-                    $this->createOrder($s, $phone, $state);
+                    $words = preg_split('/\s+/', $raw);
+                    if (mb_strlen($raw) < 8 || mb_strlen($raw) > 400 || count($words) < 2) {
+                        $this->send($s->id, $phone, 'Please provide a full delivery address — street, area and city (a few words).');
+                    } else {
+                        $mentioned = Shipping::stateInText($raw);
+                        if (Shipping::configured($s)) {
+                            // Trust the state named in the address (last one, so
+                            // street names don't mislead) over the earlier reply.
+                            $deliveryState = $mentioned ?? ($state['delivery_state'] ?? null);
+                            if ($deliveryState === null || ! Shipping::serviceable($s, $deliveryState)) {
+                                $this->declineDelivery($s, $phone, $state, $deliveryState ?: 'your area');
+                            } else {
+                                $state['delivery_state'] = $deliveryState;
+                                $state['address'] = $raw;
+                                $this->createOrder($s, $phone, $state);
+                            }
+                        } else {
+                            $state['address'] = $raw;
+                            $this->createOrder($s, $phone, $state);
+                        }
+                    }
                 }
             } else {
                 if (mb_strlen($raw) >= 2) {
@@ -526,6 +561,63 @@ class Commerce
             }
             DB::table('conversations')->updateOrInsert(['store_id' => $s->id, 'phone' => $phone], ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'last_message_at' => now(), 'updated_at' => now(), 'created_at' => $row->created_at ?? now()]);
         });
+    }
+
+    private function askMethod(object $s, string $phone): void
+    {
+        $this->sendButtons($s->id, $phone, 'How would you like to receive your order?', [
+            ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup']],
+            ['type' => 'reply', 'reply' => ['id' => 'delivery', 'title' => 'Delivery']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Back to menu']],
+        ]);
+    }
+
+    // Continue a checkout after pickup/delivery is chosen: ask for the email
+    // if it is not on file, otherwise go straight to the next missing detail.
+    private function afterMethod(object $s, string $phone, array &$state): void
+    {
+        if (empty($state['email'])) {
+            $state['step'] = 'email';
+            $total = $this->cartSubtotal($s, $state['cart']) + ($state['method'] === 'delivery' ? $s->delivery_fee : 0);
+            $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($total, $s->currency).'.');
+
+            return;
+        }
+        $this->afterEmail($s, $phone, $state);
+    }
+
+    // After email: pickup/digital orders are ready to create; delivery asks
+    // for the shopper's state when the merchant has delivery coverage set.
+    private function afterEmail(object $s, string $phone, array &$state): void
+    {
+        if ($state['method'] === 'delivery' && Shipping::configured($s)) {
+            $state['step'] = 'state';
+            unset($state['delivery_state'], $state['address']);
+            $this->send($s->id, $phone, Shipping::shopperPrompt($s));
+
+            return;
+        }
+        if ($state['method'] === 'delivery') {
+            $state['step'] = 'address';
+            unset($state['delivery_state']);
+            $this->send($s->id, $phone, 'Reply with your full delivery address.');
+
+            return;
+        }
+        $this->createOrder($s, $phone, $state);
+    }
+
+    // Refuse an out-of-coverage delivery before any order exists: keep the
+    // cart and email, clear the bad address/state, and offer pickup instead.
+    private function declineDelivery(object $s, string $phone, array &$state, string $stateName): void
+    {
+        unset($state['delivery_state'], $state['address']);
+        $state['step'] = 'method';
+        $body = 'Sorry, we do not deliver to '.$stateName.'. This store delivers within '.Shipping::coverageLabel($s).'. No order was created and you have not been charged. Your cart is saved — choose Pickup to collect from the store, or browse the menu.';
+        $this->sendButtons($s->id, $phone, $body, [
+            ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup instead']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+        ]);
     }
 
     private function createOrder(object $s, string $phone, array &$state): void
@@ -551,7 +643,20 @@ class Commerce
             $this->send($s->id, $phone, 'Cart is empty.');
 
             return;
-        }$total = $subtotal + ($state['method'] === 'delivery' ? $s->delivery_fee : 0);
+        }
+        // Re-check delivery coverage against the store's current settings
+        // right before creating anything, so no stock is held, no coupon is
+        // consumed and no Paystack charge is prepared for an unserviceable order.
+        if ($state['method'] === 'delivery' && Shipping::configured($s)) {
+            $deliveryState = Shipping::stateInText((string) ($state['address'] ?? '')) ?? ($state['delivery_state'] ?? null);
+            if ($deliveryState === null || ! Shipping::serviceable($s, $deliveryState)) {
+                $this->declineDelivery($s, $phone, $state, $deliveryState ?: 'your area');
+
+                return;
+            }
+            $state['delivery_state'] = $deliveryState;
+        }
+        $total = $subtotal + ($state['method'] === 'delivery' ? $s->delivery_fee : 0);
         $discount = 0;
         $couponCode = null;
         if (! empty($state['coupon'])) {
@@ -576,8 +681,14 @@ class Commerce
             if ($p['type'] === 'physical') {
                 DB::table('products')->where('store_id', $s->id)->where('id', $p['id'])->decrement('stock', $p['quantity']);
             }
-        }$ref = 'ord'.Str::lower(Str::random(30));
-        DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
+        }
+        // Snapshot the commission rate on the order at creation time: later
+        // plan changes never rewrite what was agreed for this order.
+        $commissionBps = Billing::onCommission($s) ? Billing::COMMISSION_BPS : 0;
+        $commission = Billing::commission($total, $commissionBps);
+        $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
+        $ref = 'ord'.Str::lower(Str::random(30));
+        DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
         $this->sendButtons($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.', [
             ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
             ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],

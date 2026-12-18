@@ -55,6 +55,9 @@
     @if($cartPhysical && (int) $store->delivery_fee > 0)
       <div><span>Delivery, if chosen</span><span>{{ \App\Services\Money::format((int) $store->delivery_fee, $store->currency) }}</span></div>
     @endif
+    @if($cartPhysical && \App\Services\Shipping::configured($store))
+      <p class="sf-summary-note">Delivery available within {{ \App\Services\Shipping::coverageLabel($store) }}. Pickup is available from every state.</p>
+    @endif
     <p class="sf-summary-note">Pickup or delivery and secure payment are confirmed in WhatsApp.</p>
     <form method="post" action="{{ $shopUrl }}/checkout">
       @csrf

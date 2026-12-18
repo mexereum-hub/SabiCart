@@ -7,11 +7,11 @@ use Illuminate\Support\Facades\DB;
 // Shared catalog rules for the WhatsApp bot and the public storefront.
 class Catalog
 {
-    // A store may sell only while its subscription is active.
+    // A store may sell while active on either a paid subscription or the
+    // agreed 3% per-order commission plan.
     public static function active(object $store): bool
     {
-        return $store->status === 'active'
-            && DB::table('subscriptions')->where('store_id', $store->id)->where('status', 'active')->where('paid_until', '>', now())->exists();
+        return Billing::active($store);
     }
 
     // Products the WhatsApp bot may browse/buy: active, in stock (or digital),

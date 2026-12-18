@@ -32,6 +32,17 @@ class Worker
         }
         foreach (DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->where(fn ($q) => $q->whereNull('checkout_last_attempt')->orWhere('checkout_last_attempt', '<', now()->subMinutes(1)))->orderBy('id')->limit($checkoutBatch)->get() as $order) {
             try {
+                // Safety net: never create a payment link for a delivery order
+                // outside the merchant's current delivery coverage. Cancel it
+                // safely (release stock/coupon) before any money is requested.
+                $store = DB::table('stores')->where('id', $order->store_id)->first();
+                if ($store && $order->method === 'delivery' && Shipping::configured($store) && ! Shipping::serviceable($store, $order->delivery_state ?? null)) {
+                    if (OrderCancel::pending($order, null, 'delivery state not serviceable') !== null) {
+                        DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Order '.$order->reference.' was cancelled because delivery is not available to '.($order->delivery_state ?: 'your state').'. No payment was taken. Send MENU to reorder for pickup or contact the store.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+                    }
+
+                    continue;
+                }
                 $key = Paystack::key(config('services.paystack.platform_key'));
                 DB::table('store_orders')->where('id', $order->id)->update(['checkout_attempts' => $order->checkout_attempts + 1, 'checkout_last_attempt' => now(), 'updated_at' => now()]);
                 $data = Paystack::request($key, 'POST', '/transaction/initialize', ['email' => $order->email, 'amount' => $order->amount, 'currency' => $order->currency, 'reference' => $order->reference, 'callback_url' => url('/checkout/return')]);
@@ -73,7 +84,10 @@ class Worker
         }
         DB::table('subscriptions')->where('status', 'active')->where('cancel_at_period_end', 1)->where('paid_until', '<=', now())->update(['status' => 'cancelled', 'updated_at' => now()]);
         DB::table('subscriptions')->where('status', 'active')->where('paid_until', '<=', now())->update(['status' => 'past_due', 'updated_at' => now()]);
-        DB::table('stores')->where('status', 'pending')->whereIn('id', DB::table('subscriptions')->where('status', 'active')->where('paid_until', '>', now())->select('store_id'))->update(['status' => 'active', 'updated_at' => now()]);
+        DB::table('stores')->where('status', 'pending')->where(function ($q) {
+            $q->whereIn('id', DB::table('subscriptions')->where('status', 'active')->where('paid_until', '>', now())->select('store_id'))
+                ->orWhere(fn ($x) => $x->where('billing_model', 'commission')->whereNotNull('commission_agreed_at'));
+        })->update(['status' => 'active', 'updated_at' => now()]);
         $stats['backlog'] = [
             'webhooks' => DB::table('webhook_events')->where('status', 'pending')->count(),
             'checkouts' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->count(),
@@ -229,7 +243,11 @@ class Worker
                 $pending = DB::table('stores')->where('id', $storeId)->value('status') === 'pending';
                 if ($pending) {
                     DB::table('stores')->where('id', $storeId)->where('status', 'pending')->update(['status' => 'active', 'updated_at' => now()]);
-                }$existing = DB::table('subscriptions')->where('store_id', $storeId)->lockForUpdate()->first();
+                }
+                // A verified plan payment puts the store on the subscription
+                // billing model (switching over from 3% commission if needed).
+                DB::table('stores')->where('id', $storeId)->update(['billing_model' => 'subscription', 'updated_at' => now()]);
+                $existing = DB::table('subscriptions')->where('store_id', $storeId)->lockForUpdate()->first();
                 $base = $existing && $existing->paid_until && Carbon::parse($existing->paid_until)->gt(now()) ? Carbon::parse($existing->paid_until) : now();
                 DB::table('subscriptions')->updateOrInsert(['store_id' => $storeId], ['plan_id' => $plan->id, 'status' => 'active', 'cancel_at_period_end' => 0, 'provider_customer' => $customer, 'paid_until' => $base->copy()->addMonthsNoOverflow((int) ($plan->duration_months ?: 1)), 'updated_at' => now(), 'created_at' => $existing->created_at ?? now()]);
                 if ($attempt) {

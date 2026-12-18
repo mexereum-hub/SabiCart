@@ -87,6 +87,7 @@ Route::middleware('auth')->group(function () {
         Route::middleware('activated')->group(function () {
             Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
             Route::post('/merchant/subscription', [BillingController::class, 'start']);
+            Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
             Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
             Route::middleware('subscribed')->group(function () {
                 Route::get('/merchant', [DashboardController::class, 'merchantHome']);

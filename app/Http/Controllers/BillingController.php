@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Billing;
 use App\Services\Paystack;
 use App\Services\Worker;
 use Illuminate\Http\Client\ConnectionException;
@@ -9,6 +10,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class BillingController extends Controller
 {
@@ -23,6 +25,40 @@ class BillingController extends Controller
         }
 
 return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
+    }
+
+    // Merchant agrees to the 3% per-order commission plan during onboarding
+    // (or after a subscription ends). Activates a pending store immediately.
+    public function commission(Request $r)
+    {
+        $u = $r->user();
+        abort_unless($u->enabled && $u->role === 'merchant' && $u->store_id, 403);
+        $r->validate(['agree' => 'accepted'], ['agree.accepted' => 'Tick the box to agree to SabiCart taking 3% on every order.']);
+        $s = DB::table('stores')->where('id', $u->store_id)->first() ?? abort(403);
+        if ($s->status === 'suspended') {
+            return back()->withErrors(['commission' => 'Your store is suspended — contact the platform administrator.']);
+        }
+        $activeSub = DB::table('subscriptions')->where('store_id', $s->id)->where('status', 'active')->where('paid_until', '>', now())->first();
+        if ($activeSub) {
+            return back()->withErrors(['commission' => 'Your subscription is active until '.date('j M Y', strtotime($activeSub->paid_until)).'. The 3% commission plan is available once it ends.']);
+        }
+        $already = Billing::onCommission($s);
+        if (! $already) {
+            DB::transaction(function () use ($s, $u) {
+                $cur = DB::table('stores')->where('id', $s->id)->lockForUpdate()->first();
+                if (! $cur || Billing::onCommission($cur)) {
+                    return;
+                }
+                $update = ['billing_model' => 'commission', 'commission_agreed_at' => now(), 'updated_at' => now()];
+                if ($cur->status === 'pending') {
+                    $update['status'] = 'active';
+                }
+                DB::table('stores')->where('id', $s->id)->update($update);
+                DB::table('audit_logs')->insert(['actor_id' => $u->id, 'store_id' => $s->id, 'action' => 'store.commission_agreed', 'target' => '3% per order', 'created_at' => now(), 'updated_at' => now()]);
+            });
+        }
+
+        return redirect('/merchant')->with('message', $already ? 'You are already on the 3% per-order plan.' : 'You are live on the 3% per-order plan. SabiCart takes 3% of each paid order — nothing upfront.');
     }
 
     public function start(Request $r)

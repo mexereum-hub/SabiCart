@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Services\Billing;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,8 +14,8 @@ class EnsureSubscribed
     {
         $user = $request->user();
         if ($user && $user->role === 'merchant') {
-            $active = $user->store_id && DB::table('subscriptions')->where('store_id', $user->store_id)->where('status', 'active')->where('paid_until', '>', now())->exists();
-            if (! $active) {
+            $store = $user->store_id ? DB::table('stores')->where('id', $user->store_id)->first() : null;
+            if (! $store || ! Billing::active($store)) {
                 return redirect()->route('subscription');
             }
         }
