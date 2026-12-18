@@ -152,18 +152,39 @@ class Commerce
             ->where(fn ($q) => $q->whereNull('parent_id')->orWhereExists(fn ($x) => $x->select(DB::raw(1))->from('products as pp')->whereColumn('pp.id', 'products.parent_id')->where('pp.active', 1)));
     }
 
+    // Catalog pages show three products as photo cards plus one action list.
+    // That keeps a full page (<= 3 images + 1 list) inside the default worker
+    // message batch so the cards and the list arrive together.
+    private const CATALOG_PAGE_SIZE = 3;
+
+    // Catalog-style availability hint shared by photo cards and detail views.
+    private function availability(object $p): string
+    {
+        if ($p->type === 'digital') {
+            return 'Digital download';
+        }
+        if ($p->stock !== null && $p->stock <= 5) {
+            return 'Only '.$p->stock.' left';
+        }
+
+        return 'In stock';
+    }
+
     // Builds WhatsApp list sections grouped by category. Variants take their
-    // parent's category; uncategorised products land in "Other". Section and
-    // row order follows product id order (oldest first).
-    private function productSections(object $s, $products): array
+    // parent's category; uncategorised products land in "Other". Titles are
+    // numbered to match the photo cards sent just above the list.
+    private function productSections(object $s, $products, int $start = 0): array
     {
         $parents = DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->get()->keyBy('id');
         $sections = [];
+        $n = $start;
         foreach ($products as $p) {
+            $n++;
             $par = $p->parent_id ? $parents->get($p->parent_id) : null;
             $cat = trim((string) ($par ? $par->category : $p->category)) ?: 'Other';
-            $desc = ($par ? $par->name.' · ' : '').$p->type.' · '.$this->amount($p->price, $s->currency).($p->type === 'physical' && $p->stock !== null && $p->stock <= 5 ? ' · Only '.$p->stock.' left' : '');
-            $sections[$cat][] = ['id' => 'view:'.$p->id, 'title' => mb_substr($p->name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
+            $name = $par ? $par->name.' — '.$p->name : (string) $p->name;
+            $desc = $this->amount($p->price, $s->currency).' · '.$this->availability($p);
+            $sections[$cat][] = ['id' => 'view:'.$p->id, 'title' => mb_substr($n.'. '.$name, 0, 24), 'description' => mb_substr($desc, 0, 72)];
         }$out = [];
         foreach ($sections as $cat => $rows) {
             $out[] = ['title' => mb_substr($cat, 0, 24), 'rows' => $rows];
@@ -172,23 +193,62 @@ class Commerce
         return $out;
     }
 
-    private function sendList(object $s, string $phone, array $sections, string $body): void
+    private function sendList(object $s, string $phone, array $sections, string $body, string $button = 'View catalog'): void
     {
-        DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => $body], 'action' => ['button' => 'Browse products', 'sections' => $sections]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => mb_substr($body, 0, 1024)], 'action' => ['button' => mb_substr($button, 0, 20), 'sections' => $sections]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    // One catalog card: the product photo with a caption in the same style as
+    // a WhatsApp Business catalog item (name, price, availability, description).
+    // Products without a photo are skipped here and still appear in the list.
+    private function sendCard(object $s, string $phone, object $p, int $position, int $total): void
+    {
+        $urls = $this->images($p);
+        if (! $urls) {
+            return;
+        }
+        $lines = [
+            $position.'/'.$total.' · '.ProductName::for($p),
+            $this->amount($p->price, $s->currency).' · '.$this->availability($p),
+        ];
+        $description = trim((string) preg_replace('/\s+/', ' ', (string) ($p->description ?? '')));
+        if ($description !== '') {
+            $lines[] = mb_strlen($description) > 280 ? mb_substr($description, 0, 279).'…' : $description;
+        }
+        $lines[] = 'Tap below to open this product and add it to your cart.';
+        $this->sendImage($s->id, $phone, $urls[0], implode("\n", $lines));
     }
 
     private function menu(object $s, string $phone, int $page): void
     {
-        $products = $this->browseable($s)->orderByDesc('featured')->orderBy('id')->offset($page * 9)->limit(10)->get();
-        if (! $products->count()) {
+        $total = $this->browseable($s)->count();
+        if (! $total) {
             $this->send($s->id, $phone, 'No products available.');
 
             return;
-        }$shown = $products->take(9);
-        $sections = $this->productSections($s, $shown);
-        if ($products->count() > 9) {
-            $sections[count($sections) - 1]['rows'][] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
-        }$this->sendList($s, $phone, $sections, 'Choose an item to add. Send CART or CHECKOUT.');
+        }
+        $pages = (int) ceil($total / self::CATALOG_PAGE_SIZE);
+        $page = max(0, min($page, $pages - 1));
+        $start = $page * self::CATALOG_PAGE_SIZE;
+        $products = $this->browseable($s)->orderByDesc('featured')->orderBy('id')->offset($start)->limit(self::CATALOG_PAGE_SIZE)->get();
+
+        foreach ($products as $i => $p) {
+            $this->sendCard($s, $phone, $p, $start + $i + 1, $total);
+        }
+
+        $sections = $this->productSections($s, $products, $start);
+        $nav = [];
+        if ($page > 0) {
+            $nav[] = ['id' => 'page:'.($page - 1), 'title' => 'Previous page'];
+        }
+        if ($page < $pages - 1) {
+            $nav[] = ['id' => 'page:'.($page + 1), 'title' => 'Next page'];
+        }
+        if ($nav) {
+            $sections[] = ['title' => 'More', 'rows' => $nav];
+        }
+        $body = 'Catalog · Page '.($page + 1).' of '.$pages.' — tap a product to see photos, details and Add to cart.';
+        $this->sendList($s, $phone, $sections, $body);
     }
 
     // Free-text product search: matches name, description and category on the
@@ -212,7 +272,7 @@ class Commerce
         $body = 'Results for "'.$term.'" — tap a product for details.';
         if ($found->count() > 9) {
             $body = 'Top '.$shown->count().' matches for "'.$term.'" — refine your search for more.';
-        }$this->sendList($s, $phone, $sections, $body);
+        }$this->sendList($s, $phone, $sections, $body, 'View results');
     }
 
     private function cartSubtotal(object $s, array $cart): int
@@ -238,7 +298,7 @@ class Commerce
             return;
         }$name = ProductName::for($p);
         $price = $this->amount($p->price, $s->currency);
-        $stock = $p->type === 'physical' ? ($p->stock <= 5 ? 'Only '.$p->stock.' left' : 'In stock') : 'Digital download';
+        $stock = $this->availability($p);
         $lines = [$name];
         if (! empty($p->description)) {
             $lines[] = $p->description;
@@ -247,7 +307,7 @@ class Commerce
         $buttons = [
             ['type' => 'reply', 'reply' => ['id' => 'addv:'.$p->id, 'title' => 'Add to cart']],
             ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']],
-            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Catalog']],
         ];
         $urls = $this->images($p);
         if ($urls) {
@@ -256,7 +316,7 @@ class Commerce
             $this->sendImage($s->id, $phone, $urls[0], $detailText);
             foreach (array_slice($urls, 1) as $u) {
                 $this->sendImage($s->id, $phone, $u, $name);
-            }$this->sendButtons($s->id, $phone, $name.' — '.$price.' · '.$stock."\nTap Add to cart, Back or Menu.", $buttons);
+            }$this->sendButtons($s->id, $phone, $name.' — '.$price.' · '.$stock."\nTap Add to cart, Back or Catalog.", $buttons);
         } else {
             $this->sendButtons($s->id, $phone, $detailText, $buttons);
         }
@@ -307,7 +367,7 @@ class Commerce
                 $this->send($s->id, $phone, $o ? $this->tracking($o) : 'We could not find order '.$ref.' for this number. Send STATUS to see your latest order.');
             } elseif (! $active) {
                 $this->send($s->id, $phone, 'This store is currently unavailable. Please contact the merchant.');
-            } elseif (in_array($cmd, ['menu', 'hi', 'hello', 'start'], true)) {
+            } elseif (in_array($cmd, ['menu', 'catalog', 'hi', 'hello', 'start'], true)) {
                 $state['step'] = 'browse';
                 $state['list_ctx'] = 'menu:0';
                 $this->menu($s, $phone, 0);
@@ -329,7 +389,7 @@ class Commerce
                     $buttons = [
                         ['type' => 'reply', 'reply' => ['id' => 'cart', 'title' => 'View cart']],
                         ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
-                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Catalog']],
                     ];
                     $url = $this->image($p);
                     if ($url) {
@@ -356,7 +416,7 @@ class Commerce
                     $this->sendButtons($s->id, $phone, $body, [
                         ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
                         ['type' => 'reply', 'reply' => ['id' => 'clear', 'title' => 'Clear cart']],
-                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Catalog']],
                     ]);
                 }
             } elseif (preg_match('/^(remove|less|more)(?:\s+(.{1,60}))?$/', $cmd, $m) && $state['cart']) {
@@ -482,7 +542,7 @@ class Commerce
                     $state['list_ctx'] = 'search:'.$term;
                     $this->search($s, $phone, $term);
                 } else {
-                    $this->send($s->id, $phone, 'Send MENU to browse or type a product name to search. CART to review, CHECKOUT to pay, COUPON CODE for discounts, ORDERS for history, STATUS for your latest order.');
+                    $this->send($s->id, $phone, 'Send MENU to browse the catalog or type a product name to search. CART to review, CHECKOUT to pay, COUPON CODE for discounts, ORDERS for history, STATUS for your latest order.');
                 }
             }
             DB::table('conversations')->updateOrInsert(['store_id' => $s->id, 'phone' => $phone], ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'last_message_at' => now(), 'updated_at' => now(), 'created_at' => $row->created_at ?? now()]);
@@ -542,7 +602,7 @@ class Commerce
         $this->sendButtons($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.', [
             ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
             ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],
-            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Catalog']],
         ]);
         $state = ['cart' => [], 'step' => 'browse'];
     }
