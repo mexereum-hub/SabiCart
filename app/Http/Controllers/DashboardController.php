@@ -10,6 +10,7 @@ use App\Services\MalwareScanner;
 use App\Services\OrderCode;
 use App\Services\OrderItems;
 use App\Services\Paystack;
+use App\Services\Storefront;
 use App\Services\Worker;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
@@ -51,9 +52,10 @@ class DashboardController extends Controller
     public function onboard(Request $r)
     {
         $this->admin($r);
-        $v = $r->validate(['name' => 'required|string|max:100', 'owner_name' => 'required|string|max:100', 'email' => 'required|email|max:190|unique:users,email', 'phone' => 'nullable|string|digits_between:6,20', 'password' => 'required|string|min:12|max:128', 'currency' => 'required|in:NGN,GHS,ZAR,KES,USD', 'phone_number_id' => 'nullable|digits_between:3,30|unique:stores,phone_number_id', 'whatsapp_token' => 'nullable|string|max:2000']);
+        $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
+        $v = $r->validate(['name' => 'required|string|max:100', 'owner_name' => 'required|string|max:100', 'email' => 'required|email|max:190|unique:users,email', 'phone' => 'nullable|string|digits_between:6,20', 'password' => 'required|string|min:12|max:128', 'currency' => 'required|in:NGN,GHS,ZAR,KES,USD', 'phone_number_id' => 'nullable|digits_between:3,30|unique:stores,phone_number_id', 'whatsapp_token' => 'nullable|string|max:2000', 'whatsapp_number' => 'nullable|digits_between:6,20']);
         $ownerId = DB::transaction(function () use ($r, $v) {
-            $store = ['name' => $v['name'], 'currency' => $v['currency'], 'status' => 'pending', 'phone_number_id' => $v['phone_number_id'] ?? null, 'created_at' => now(), 'updated_at' => now()];
+            $store = ['name' => $v['name'], 'slug' => Storefront::uniqueSlug($v['name']), 'currency' => $v['currency'], 'status' => 'pending', 'phone_number_id' => $v['phone_number_id'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'created_at' => now(), 'updated_at' => now()];
             if (! empty($v['whatsapp_token'])) {
                 $store['whatsapp_token'] = Crypt::encryptString($v['whatsapp_token']);
             }$id = DB::table('stores')->insertGetId($store);
@@ -83,8 +85,9 @@ class DashboardController extends Controller
         $this->admin($r);
         abort_unless(DB::table('stores')->where('id', $id)->exists(), 404);
         $owner = DB::table('users')->where('store_id', $id)->where('role', 'merchant')->orderBy('id')->first();
-        $v = $r->validate(['name' => 'required|string|max:100', 'currency' => 'required|in:NGN,GHS,ZAR,KES,USD', 'owner_name' => $owner ? 'required|string|max:100' : 'nullable', 'email' => ['required', 'email', 'max:190', Rule::unique('users', 'email')->ignore($owner?->id)], 'phone' => 'nullable|string|digits_between:6,20', 'phone_number_id' => ['nullable', 'digits_between:3,30', Rule::unique('stores', 'phone_number_id')->ignore($id)], 'whatsapp_token' => 'nullable|string|max:2000']);
-        $upd = ['name' => $v['name'], 'currency' => $v['currency'], 'updated_at' => now()];
+        $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
+        $v = $r->validate(['name' => 'required|string|max:100', 'currency' => 'required|in:NGN,GHS,ZAR,KES,USD', 'owner_name' => $owner ? 'required|string|max:100' : 'nullable', 'email' => ['required', 'email', 'max:190', Rule::unique('users', 'email')->ignore($owner?->id)], 'phone' => 'nullable|string|digits_between:6,20', 'phone_number_id' => ['nullable', 'digits_between:3,30', Rule::unique('stores', 'phone_number_id')->ignore($id)], 'whatsapp_token' => 'nullable|string|max:2000', 'whatsapp_number' => 'nullable|digits_between:6,20']);
+        $upd = ['name' => $v['name'], 'currency' => $v['currency'], 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'updated_at' => now()];
         if (! empty($v['phone_number_id'])) {
             $upd['phone_number_id'] = $v['phone_number_id'];
         }if (! empty($v['whatsapp_token'])) {
@@ -595,8 +598,9 @@ class DashboardController extends Controller
     public function settings(Request $r)
     {
         $s = $this->merchant($r);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/']);
-        DB::table('stores')->where('id', $s->id)->update(['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'updated_at' => now()]);
+        $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20']);
+        DB::table('stores')->where('id', $s->id)->update(['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'updated_at' => now()]);
         $this->audit($r, 'store.settings', $s->id);
 
         return back()->with('message', 'Settings saved.');

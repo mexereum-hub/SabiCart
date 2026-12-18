@@ -7,6 +7,7 @@ use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MfaController;
 use App\Http\Controllers\ResetController;
 use App\Http\Controllers\SetupController;
+use App\Http\Controllers\StorefrontController;
 use App\Http\Controllers\TrackingController;
 use App\Http\Controllers\WebhookController;
 use Illuminate\Http\Request;
@@ -119,5 +120,18 @@ Route::get('/checkout/return', [WebhookController::class, 'checkoutReturn'])->mi
 Route::get('/track', [TrackingController::class, 'show'])->middleware('throttle:30,1');
 Route::get('/track-proof/{reference}', [TrackingController::class, 'proof'])->middleware('throttle:30,1');
 Route::get('/media/{path}', [WebhookController::class, 'media'])->where('path', '.*');
+
+// Public mobile storefront. Shoppers browse and build a cart here, then hand
+// off to WhatsApp for pickup/delivery, email and Paystack payment.
+Route::prefix('s/{store}')->name('storefront.')->group(function () {
+    Route::get('/', [StorefrontController::class, 'index'])->name('index');
+    Route::get('/p/{product}', [StorefrontController::class, 'product'])->whereNumber('product')->name('product');
+    Route::get('/cart', [StorefrontController::class, 'cart'])->name('cart');
+    Route::post('/cart/add', [StorefrontController::class, 'add'])->middleware('throttle:60,1')->name('cart.add');
+    Route::post('/cart/update', [StorefrontController::class, 'update'])->middleware('throttle:60,1')->name('cart.update');
+    Route::post('/cart/remove', [StorefrontController::class, 'remove'])->middleware('throttle:60,1')->name('cart.remove');
+    Route::post('/checkout', [StorefrontController::class, 'checkout'])->middleware('throttle:20,1')->name('checkout');
+});
+
 Route::get('/download/{token}', [WebhookController::class, 'downloadForm'])->middleware('throttle:30,1');
 Route::post('/download/{token}', [WebhookController::class, 'downloadVerify'])->middleware('throttle:10,1');
