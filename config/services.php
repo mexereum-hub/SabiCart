@@ -50,12 +50,16 @@ return [
         ],
     ],
 
-    // Worker batch sizes per store:work run — keep small on shared hosting,
+    // Worker batch sizes per store:work run - keep small on shared hosting,
     // raise via env if the queues start backing up (see /admin/health).
     'worker' => [
         'webhook_batch' => env('WORKER_WEBHOOK_BATCH', 2),
         'checkout_batch' => env('WORKER_CHECKOUT_BATCH', 2),
         'message_batch' => env('WORKER_MESSAGE_BATCH', 4),
+        'cancellation_batch' => env('WORKER_CANCELLATION_BATCH', 5),
+        // Unpaid pending orders older than this many hours are auto-cancelled
+        // (stock released, coupon returned, customer notified).
+        'cancel_after_hours' => env('WORKER_CANCEL_AFTER_HOURS', 25),
     ],
 
     // Merchant upload malware scanning: off | best_effort | strict.

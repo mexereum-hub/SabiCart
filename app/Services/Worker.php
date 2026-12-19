@@ -19,7 +19,9 @@ class Worker
         $webhookBatch = max(1, min(100, (int) config('services.worker.webhook_batch', 2)));
         $checkoutBatch = max(1, min(100, (int) config('services.worker.checkout_batch', 2)));
         $messageBatch = max(1, min(100, (int) config('services.worker.message_batch', 4)));
-        $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0];
+        $cancellationBatch = max(1, min(100, (int) config('services.worker.cancellation_batch', 5)));
+        $cancelAfterHours = max(1, (int) config('services.worker.cancel_after_hours', 25));
+        $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0, 'orders_cancelled' => 0];
         foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit($webhookBatch)->get() as $event) {
             try {
                 $this->event($event);
@@ -59,6 +61,18 @@ class Worker
                 logger()->warning('checkout_initialization_failed', ['reference' => $order->reference, 'error' => get_class($e), 'detail' => $detail]);
             }
         }
+        // Auto-cancel unpaid pending orders older than the threshold so stock
+        // is released and shoppers are not left waiting indefinitely.
+        foreach (DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subHours($cancelAfterHours))->orderBy('id')->limit($cancellationBatch)->get() as $order) {
+            try {
+                if (OrderCancel::pending($order, null, 'auto-cancel: unpaid after '.$cancelAfterHours.'h') !== null) {
+                    DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Order '.$order->reference.' was auto-cancelled because payment was not completed within '.$cancelAfterHours.' hours. No charge was made. Send MENU to start a new order.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+                    $stats['orders_cancelled']++;
+                }
+            } catch (\Throwable $e) {
+                logger()->warning('order_auto_cancel_failed', ['reference' => $order->reference, 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
+            }
+        }
         foreach (DB::table('outbound_messages')->where('status', 'pending')->orderBy('id')->limit($messageBatch)->get() as $msg) {
             $s = DB::table('stores')->where('id', $msg->store_id)->first();
             $conv = DB::table('conversations')->where('store_id', $msg->store_id)->where('phone', $msg->phone)->first();
@@ -92,6 +106,7 @@ class Worker
             'webhooks' => DB::table('webhook_events')->where('status', 'pending')->count(),
             'checkouts' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->count(),
             'messages' => DB::table('outbound_messages')->where('status', 'pending')->count(),
+            'pending_orders' => DB::table('store_orders')->where('payment_status', 'pending')->count(),
         ];
         Cache::put('worker:last_stats', json_encode($stats + ['at' => now()->toIso8601String()], JSON_THROW_ON_ERROR));
     }
