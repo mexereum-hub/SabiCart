@@ -9,6 +9,13 @@ return [
         'secret_key' => env('KORAPAY_SECRET_KEY'),
         'base_url' => env('KORAPAY_BASE_URL', 'https://api.korapay.com/merchant/api/v1'),
     ],
+    // Sendbox courier aggregator — used only to calculate delivery rates at
+    // checkout (customer payments stay on Paystack). Test keys only work
+    // when APP_ENV=local.
+    'sendbox' => [
+        'secret_key' => env('SENDBOX_SECRET_KEY'),
+        'base_url' => env('SENDBOX_BASE_URL', 'https://api.sendbox.ng/api/v1'),
+    ],
 
     /*
     |--------------------------------------------------------------------------

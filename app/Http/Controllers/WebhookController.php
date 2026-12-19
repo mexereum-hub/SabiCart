@@ -122,7 +122,7 @@ class WebhookController extends Controller
             return back()->withErrors(['contact' => 'That does not match the email or WhatsApp number on this order.'])->withInput();
         }
 
-return Storage::disk('local')->download($path, $name, ['Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer']);
+        return Storage::disk('local')->download($path, $name, ['Content-Type' => 'application/octet-stream', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff', 'Referrer-Policy' => 'no-referrer']);
     }
 
     public function checkoutReturn(Request $r)
@@ -137,6 +137,6 @@ return Storage::disk('local')->download($path, $name, ['Content-Type' => 'applic
         $text = 'Hello, I have paid for order '.$order->reference.'. Please track my order.';
         $wa = $number !== '' ? 'https://wa.me/'.$number.'?text='.rawurlencode($text) : null;
 
-        return view('checkout-return',['order' => $order, 'store' => $store, 'paid' => $order->payment_status === 'paid', 'wa' => $wa]);
+        return view('checkout-return', ['order' => $order, 'store' => $store, 'paid' => $order->payment_status === 'paid', 'wa' => $wa]);
     }
 }

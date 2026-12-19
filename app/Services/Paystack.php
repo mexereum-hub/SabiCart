@@ -20,7 +20,7 @@ class Paystack
             throw new RuntimeException('A Paystack LIVE secret key is required (test keys work only when APP_ENV=local).');
         }
 
-return $key;
+        return $key;
     }
 
     public static function request(string $key, string $method, string $path, array $data = []): array
@@ -33,7 +33,7 @@ return $key;
             throw new RuntimeException('Paystack request rejected.');
         }
 
-return $json['data'];
+        return $json['data'];
     }
 
     public static function valid(string $body, ?string $current, ?string $legacy, ?string $signing, ?string $key): bool
@@ -65,7 +65,7 @@ return $json['data'];
                 }
             }
 
-return false;
+            return false;
         }
 
         return $key && $legacy && hash_equals(hash_hmac('sha512', $body, $key), $legacy);
@@ -79,6 +79,6 @@ return false;
             throw new RuntimeException('Unexpected checkout response.');
         }
 
-return $url;
+        return $url;
     }
 }

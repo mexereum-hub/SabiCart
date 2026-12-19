@@ -24,7 +24,7 @@ class BillingController extends Controller
             return redirect('/merchant');
         }
 
-return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
+        return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
     }
 
     // Merchant agrees to the 3% per-order commission plan during onboarding
@@ -72,7 +72,7 @@ return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => D
         abort_unless($plan && $plan->paystack_plan, 404);
         try {
             $key = Paystack::key(config('services.paystack.platform_key'));
-        } catch (\RuntimeException) {
+        } catch (RuntimeException) {
             return back()->withErrors(['plan_id' => 'The platform Paystack test key is not configured.']);
         }
         $ref = 'sub'.Str::lower(Str::random(32));
@@ -146,10 +146,10 @@ return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => D
             } catch (\Throwable $e) {
                 logger()->warning('subscription_callback_verification_failed', ['reference' => $ref, 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
             }
-        }if (DB::table('subscriptions')->where('store_id',$u->store_id)->where('status','active')->where('paid_until','>',now())->exists()) {
+        }if (DB::table('subscriptions')->where('store_id', $u->store_id)->where('status', 'active')->where('paid_until', '>', now())->exists()) {
             return redirect('/merchant');
         }
 
-return redirect('/merchant/subscription')->with('message','Your payment was received. Access is enabled once Paystack confirms the charge; please refresh shortly.');
+        return redirect('/merchant/subscription')->with('message', 'Your payment was received. Access is enabled once Paystack confirms the charge; please refresh shortly.');
     }
 }

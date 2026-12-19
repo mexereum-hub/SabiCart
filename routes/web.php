@@ -79,6 +79,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/events/{id}/retry', [DashboardController::class, 'retryEvent']);
         Route::post('/admin/messages/{id}/retry', [DashboardController::class, 'messageRetry']);
         Route::get('/admin/orders', [DashboardController::class, 'adminOrders']);
+        Route::get('/admin/orders/export', [DashboardController::class, 'adminOrderExport']);
         Route::get('/admin/orders/{id}', [DashboardController::class, 'adminOrderShow']);
         Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
         Route::post('/admin/orders/{id}/cancel', [DashboardController::class, 'orderCancel']);
@@ -92,32 +93,33 @@ Route::middleware('auth')->group(function () {
             Route::post('/merchant/onboarding', [OnboardingController::class, 'save'])->middleware('throttle:20,1');
             Route::post('/merchant/onboarding/verification', [OnboardingController::class, 'retry'])->middleware('throttle:10,1');
             Route::middleware('onboarded')->group(function () {
-            Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
-            Route::post('/merchant/subscription', [BillingController::class, 'start']);
-            Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
-            Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
-            Route::middleware('subscribed')->group(function () {
-                Route::get('/merchant', [DashboardController::class, 'merchantHome']);
-                Route::post('/merchant/products', [DashboardController::class, 'productCreate']);
-                Route::post('/merchant/products/import', [DashboardController::class, 'productImport']);
-                Route::get('/merchant/products/template', [DashboardController::class, 'productTemplate']);
-                Route::post('/merchant/coupons', [DashboardController::class, 'couponCreate']);
-                Route::post('/merchant/coupons/{id}/toggle', [DashboardController::class, 'couponToggle']);
-                Route::post('/merchant/coupons/{id}/delete', [DashboardController::class, 'couponDelete']);
-                Route::post('/merchant/products/{id}', [DashboardController::class, 'productUpdate']);
-                Route::post('/merchant/products/{id}/variants', [DashboardController::class, 'variantCreate']);
-                Route::post('/merchant/products/{id}/duplicate', [DashboardController::class, 'productDuplicate']);
-                Route::post('/merchant/products/{id}/delete', [DashboardController::class, 'productDelete']);
-                Route::post('/merchant/settings', [DashboardController::class, 'settings']);
-                Route::get('/merchant/orders/{id}', [DashboardController::class, 'orderShow']);
-                Route::post('/merchant/orders/{id}/status', [DashboardController::class, 'orderStatus']);
-                Route::post('/merchant/orders/{id}/code', [DashboardController::class, 'resendCode']);
-                Route::post('/merchant/orders/{id}/notify', [DashboardController::class, 'orderNotify']);
-                Route::post('/merchant/orders/{id}/tracking', [DashboardController::class, 'orderTracking']);
-                Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
-                Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
-                Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
-            });
+                Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
+                Route::post('/merchant/subscription', [BillingController::class, 'start']);
+                Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
+                Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
+                Route::middleware('subscribed')->group(function () {
+                    Route::get('/merchant', [DashboardController::class, 'merchantHome']);
+                    Route::post('/merchant/products', [DashboardController::class, 'productCreate']);
+                    Route::post('/merchant/products/import', [DashboardController::class, 'productImport']);
+                    Route::get('/merchant/products/template', [DashboardController::class, 'productTemplate']);
+                    Route::post('/merchant/coupons', [DashboardController::class, 'couponCreate']);
+                    Route::post('/merchant/coupons/{id}/toggle', [DashboardController::class, 'couponToggle']);
+                    Route::post('/merchant/coupons/{id}/delete', [DashboardController::class, 'couponDelete']);
+                    Route::post('/merchant/products/{id}', [DashboardController::class, 'productUpdate']);
+                    Route::post('/merchant/products/{id}/variants', [DashboardController::class, 'variantCreate']);
+                    Route::post('/merchant/products/{id}/duplicate', [DashboardController::class, 'productDuplicate']);
+                    Route::post('/merchant/products/{id}/delete', [DashboardController::class, 'productDelete']);
+                    Route::post('/merchant/settings', [DashboardController::class, 'settings']);
+                    Route::get('/merchant/orders/export', [DashboardController::class, 'orderExport']);
+                    Route::get('/merchant/orders/{id}', [DashboardController::class, 'orderShow']);
+                    Route::post('/merchant/orders/{id}/status', [DashboardController::class, 'orderStatus']);
+                    Route::post('/merchant/orders/{id}/code', [DashboardController::class, 'resendCode']);
+                    Route::post('/merchant/orders/{id}/notify', [DashboardController::class, 'orderNotify']);
+                    Route::post('/merchant/orders/{id}/tracking', [DashboardController::class, 'orderTracking']);
+                    Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
+                    Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
+                    Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
+                });
             });
         });
     });
@@ -133,6 +135,8 @@ Route::get('/media/{path}', [WebhookController::class, 'media'])->where('path', 
 // Public mobile storefront. Shoppers browse and build a cart here, then hand
 // off to WhatsApp for pickup/delivery, email and Paystack payment.
 Route::prefix('s/{store}')->name('storefront.')->group(function () {
+    Route::get('/manifest.webmanifest', [StorefrontController::class, 'manifest'])->name('manifest');
+    Route::get('/sw.js', [StorefrontController::class, 'serviceWorker'])->name('sw');
     Route::get('/', [StorefrontController::class, 'index'])->name('index');
     Route::get('/p/{product}', [StorefrontController::class, 'product'])->whereNumber('product')->name('product');
     Route::get('/cart', [StorefrontController::class, 'cart'])->name('cart');

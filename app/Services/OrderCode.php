@@ -51,4 +51,18 @@ class OrderCode
             Log::warning('fulfillment_code_email_failed', ['order' => $order->id, 'error' => get_class($e)]);
         }
     }
+
+    // Emailed to the shopper when the merchant marks the order fulfilled —
+    // the "where is my order?" answer without them having to ask.
+    public static function sendFulfilledEmail(object $order): void
+    {
+        $store = DB::table('stores')->where('id', $order->store_id)->first();
+        $track = ! empty($order->tracking_url) ? "\nTrack your delivery: {$order->tracking_url}\n" : '';
+        $body = "Hello,\n\nGood news — your order {$order->reference} from ".($store->name ?? 'the store')." has been fulfilled.{$track}\nYou can check its status anytime by sending STATUS to the store on WhatsApp, or via ".url('/track/'.$order->reference)."\n\n— SabiCart";
+        try {
+            Mail::raw($body, fn ($m) => $m->to($order->email)->subject('Your order '.$order->reference.' is fulfilled'));
+        } catch (\Throwable $e) {
+            Log::warning('fulfilled_email_failed', ['order' => $order->id, 'error' => get_class($e)]);
+        }
+    }
 }

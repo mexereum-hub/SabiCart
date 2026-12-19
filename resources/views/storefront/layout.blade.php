@@ -8,6 +8,8 @@
 <title>@yield('title', $store->name) · {{ $store->name }}</title>
 <meta name="description" content="Shop {{ $store->name }} online, build a cart and finish your order on WhatsApp.">
 <meta name="theme-color" content="{{ $sfTheme['brand'] }}">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="{{ $shopUrl }}/manifest.webmanifest">
 <link rel="icon" type="image/svg+xml" href="{{ asset('branding/sabicart-icon.svg') }}">
 <link rel="alternate icon" href="{{ asset('favicon.ico') }}">
 <link rel="stylesheet" href="{{ asset('storefront.css') }}?v=20261219-1">
@@ -53,5 +55,12 @@
 <footer class="sf-footer">
   <span>{{ $store->name }}</span> · Powered by SabiCart
 </footer>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register(@json($shopUrl.'/sw.js')).catch(function () {});
+  });
+}
+</script>
 </body>
 </html>

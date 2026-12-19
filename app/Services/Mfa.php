@@ -72,6 +72,6 @@ class Mfa
 
     private static function normalizeBackup(string $code): string
     {
-        return strtoupper(preg_replace('/[^A-Za-z0-9]/','',$code));
+        return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $code));
     }
 }

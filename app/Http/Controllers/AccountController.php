@@ -90,6 +90,6 @@ class AccountController extends Controller
         $r->session()->forget('mfa_passed');
         DB::table('audit_logs')->insert(['actor_id' => $u->id, 'store_id' => $u->store_id, 'action' => 'account.mfa_disabled', 'created_at' => now(), 'updated_at' => now()]);
 
-        return back()->with('message','Two-factor authentication disabled.');
+        return back()->with('message', 'Two-factor authentication disabled.');
     }
 }

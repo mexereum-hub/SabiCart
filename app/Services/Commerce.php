@@ -177,7 +177,7 @@ class Commerce
         $sections = $this->productSections($s, $shown);
         if ($products->count() > 9) {
             $sections[count($sections) - 1]['rows'][] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
-        }$this->sendList($s, $phone, $sections, "Shop online: ".Storefront::link($s)."\nOr choose an item to add. Send CART or CHECKOUT.");
+        }$this->sendList($s, $phone, $sections, 'Shop online: '.Storefront::link($s)."\nOr choose an item to add. Send CART or CHECKOUT.");
     }
 
     // Free-text product search: matches name, description and category on the
@@ -213,6 +213,73 @@ class Commerce
 
         return (int) DB::table('products')->where('store_id', $s->id)->whereIn('id', $ids)->get()
             ->sum(fn ($p) => $p->price * ($cart[$p->id] ?? 0));
+    }
+
+    // Total parcel weight in grams for the cart (physical items only). A
+    // variant with no weight of its own inherits its parent's. Falls back to
+    // 0 when nothing has a weight — the flat delivery_fee then applies.
+    private function cartWeight(object $s, array $cart): int
+    {
+        $ids = array_keys($cart);
+        if (! $ids) {
+            return 0;
+        }
+        $rows = DB::table('products')->where('store_id', $s->id)->whereIn('id', $ids)->get();
+        $parents = $rows->pluck('parent_id')->filter()->isEmpty() ? collect() : DB::table('products')->whereIn('id', $rows->pluck('parent_id')->filter()->unique())->pluck('weight', 'id');
+
+        return (int) $rows->sum(function ($p) use ($cart, $parents) {
+            $w = $p->weight ?? ($p->parent_id ? ($parents[$p->parent_id] ?? null) : null);
+
+            return max(0, (int) ($w ?? 0)) * ($cart[$p->id] ?? 0);
+        });
+    }
+
+    // Delivery charge for a checkout: free over the merchant's threshold,
+    // otherwise a Sendbox quote when enabled, otherwise the flat delivery_fee.
+    // Returns ['rate' => int (kobo), 'carrier' => string|null].
+    private function deliveryCharge(object $s, array $state): array
+    {
+        $flatRate = (int) ($s->delivery_fee ?? 0);
+        if ($state['method'] !== 'delivery') {
+            return ['rate' => 0, 'carrier' => null];
+        }
+
+        // Free-delivery threshold compares against the item subtotal (the fee
+        // itself never counts toward it).
+        $freeOver = (int) ($s->free_shipping_over ?? 0);
+        if ($freeOver > 0 && $this->cartSubtotal($s, $state['cart']) >= $freeOver) {
+            return ['rate' => 0, 'carrier' => 'Free shipping'];
+        }
+
+        if (! $s->sendbox_enabled || ! Sendbox::keyAllowed((string) ($s->sendbox_key ?? ''))) {
+            return ['rate' => $flatRate, 'carrier' => null];
+        }
+
+        $destination = $state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''));
+        $origin = Shipping::merchantState($s);
+        $weight = $this->cartWeight($s, $state['cart']);
+
+        if ($origin === null || $destination === null || $weight <= 0) {
+            return ['rate' => $flatRate, 'carrier' => null];
+        }
+
+        try {
+            $quote = Sendbox::quote([
+                'origin_state' => $origin,
+                'destination_state' => $destination,
+                'weight_grams' => $weight,
+            ], (string) $s->sendbox_key);
+
+            return ['rate' => (int) $quote['amount'], 'carrier' => $quote['carrier']];
+        } catch (SendboxException $e) {
+            // Rate quote failed — keep the checkout moving with the flat fee.
+            logger()->warning('sendbox_quote_failed', [
+                'store' => $s->id, 'origin' => $origin, 'destination' => $destination,
+                'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300),
+            ]);
+
+            return ['rate' => $flatRate, 'carrier' => null];
+        }
     }
 
     // Rebuild a storefront cart against live catalog rules: drop items that
@@ -578,8 +645,11 @@ class Commerce
     {
         if (empty($state['email'])) {
             $state['step'] = 'email';
-            $total = $this->cartSubtotal($s, $state['cart']) + ($state['method'] === 'delivery' ? $s->delivery_fee : 0);
-            $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($total, $s->currency).'.');
+            $charge = $this->deliveryCharge($s, $state);
+            $deliveryLine = $state['method'] === 'delivery'
+                ? ' + delivery fee '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '')
+                : '';
+            $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($this->cartSubtotal($s, $state['cart']) + $charge['rate'], $s->currency).$deliveryLine.'.');
 
             return;
         }
@@ -656,7 +726,8 @@ class Commerce
             }
             $state['delivery_state'] = $deliveryState;
         }
-        $total = $subtotal + ($state['method'] === 'delivery' ? $s->delivery_fee : 0);
+        $charge = $this->deliveryCharge($s, $state);
+        $total = $subtotal + $charge['rate'];
         $discount = 0;
         $couponCode = null;
         if (! empty($state['coupon'])) {
@@ -664,7 +735,7 @@ class Commerce
             if ($c && ! Coupon::usable($c)) {
                 $c = null;
             }if ($c) {
-                $discount = Coupon::discountFor($c, $subtotal);
+                $discount = Coupon::discountFor($c, Coupon::eligibleSubtotal($c, $items, $s->id));
                 if ($discount > 0) {
                     $couponCode = $c->code;
                     DB::table('coupons')->where('id', $c->id)->increment('used_count');
@@ -688,7 +759,7 @@ class Commerce
         $commission = Billing::commission($total, $commissionBps);
         $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
         $ref = 'ord'.Str::lower(Str::random(30));
-        DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
         $this->sendButtons($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.', [
             ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
             ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],

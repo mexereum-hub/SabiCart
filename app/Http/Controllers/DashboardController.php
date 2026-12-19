@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Activation;
-use App\Services\Billing;
 use App\Services\Commerce;
 use App\Services\EnvFile;
 use App\Services\Health;
@@ -14,6 +13,7 @@ use App\Services\OrderCancel;
 use App\Services\OrderCode;
 use App\Services\OrderItems;
 use App\Services\Paystack;
+use App\Services\Sendbox;
 use App\Services\Shipping;
 use App\Services\Storefront;
 use App\Services\StorefrontTheme;
@@ -304,7 +304,7 @@ class DashboardController extends Controller
         $commissionTotal = (int) ($paidTotals->commission ?? 0);
         $netTotal = $paidTotal - $commissionTotal;
 
-        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at')]]);
+        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'), 'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'), 'unpaidOrders' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'pending')->count()]]);
     }
 
     private function topProducts(int $storeId): array
@@ -331,7 +331,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         if (DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count() >= 20) {
             return back()->withErrors(['name' => 'You have reached the 20-product limit. Delete a product before adding another.'])->withInput();
-        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'file' => 'nullable|file|max:10240', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'featured' => 'nullable|boolean']);
+        }$v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'type' => 'required|in:physical,digital', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'weight' => 'nullable|integer|min:0|max:10000000', 'file' => 'nullable|file|max:10240', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -349,7 +349,7 @@ class DashboardController extends Controller
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
             }
         }[$image, $gallery] = $this->storePhotos($r, $s->id);
-        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'category' => $v['category'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'file_path' => $path, 'image_path' => $image, 'gallery' => $gallery, 'featured' => $r->boolean('featured') ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('products')->insert(['store_id' => $s->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'category' => $v['category'] ?? null, 'type' => $v['type'], 'price' => $cents, 'stock' => $v['type'] === 'physical' ? $v['stock'] : null, 'weight' => $v['type'] === 'physical' ? ($v['weight'] ?? null) : null, 'file_path' => $path, 'image_path' => $image, 'gallery' => $gallery, 'featured' => $r->boolean('featured') ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.created', $s->id);
 
         return back()->with('message', 'Product added.');
@@ -358,13 +358,24 @@ class DashboardController extends Controller
     public function couponCreate(Request $r)
     {
         $s = $this->merchant($r);
-        $v = $r->validate(['code' => 'required|string|min:3|max:40|regex:/^[A-Za-z0-9_-]+$/', 'kind' => 'required|in:percent,fixed', 'value' => 'required|integer|min:1|max:1000000000', 'max_uses' => 'nullable|integer|min:1|max:1000000', 'expires_at' => 'nullable|date|after:now']);
+        $v = $r->validate(['code' => 'required|string|min:3|max:40|regex:/^[A-Za-z0-9_-]+$/', 'kind' => 'required|in:percent,fixed', 'value' => 'required|integer|min:1|max:1000000000', 'max_uses' => 'nullable|integer|min:1|max:1000000', 'expires_at' => 'nullable|date|after:now', 'scope' => 'nullable|in:all,product,category', 'scope_value' => 'nullable|string|max:60']);
         if ($v['kind'] === 'percent' && $v['value'] > 100) {
             return back()->withErrors(['value' => 'Percent discounts must be between 1 and 100.'])->withInput();
+        }$scope = $v['scope'] ?? 'all';
+        $scopeValue = trim((string) ($v['scope_value'] ?? ''));
+        if ($scope === 'all') {
+            $scopeValue = null;
+        } elseif ($scope === 'product') {
+            if (! ctype_digit($scopeValue) || ! DB::table('products')->where('store_id', $s->id)->where('id', (int) $scopeValue)->exists()) {
+                return back()->withErrors(['scope_value' => 'Pick a valid product ID from your catalogue.'])->withInput();
+            }
+            $scopeValue = (string) (int) $scopeValue;
+        } elseif ($scopeValue === '') {
+            return back()->withErrors(['scope_value' => 'Enter the category name this coupon applies to.'])->withInput();
         }$code = strtoupper($v['code']);
         if (DB::table('coupons')->where('store_id', $s->id)->where('code', $code)->exists()) {
             return back()->withErrors(['code' => 'That code already exists for this store.'])->withInput();
-        }DB::table('coupons')->insert(['store_id' => $s->id, 'code' => $code, 'kind' => $v['kind'], 'value' => $v['value'], 'max_uses' => $v['max_uses'] ?? null, 'expires_at' => $v['expires_at'] ? date('Y-m-d H:i:s', strtotime($v['expires_at'])) : null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        }DB::table('coupons')->insert(['store_id' => $s->id, 'code' => $code, 'kind' => $v['kind'], 'value' => $v['value'], 'scope' => $scope, 'scope_value' => $scopeValue, 'max_uses' => $v['max_uses'] ?? null, 'expires_at' => $v['expires_at'] ? date('Y-m-d H:i:s', strtotime($v['expires_at'])) : null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'coupon.created', $s->id, $code);
 
         return back()->with('message', 'Coupon '.$code.' created. Share it with customers — they redeem it by sending COUPON '.$code.' on WhatsApp.');
@@ -423,6 +434,8 @@ class DashboardController extends Controller
             $stockRaw = $cells[3] ?? '';
             $desc = mb_substr(trim((string) ($cells[4] ?? '')), 0, 200);
             $cat = mb_substr(trim((string) ($cells[5] ?? '')), 0, 30);
+            $weightRaw = $cells[6] ?? '';
+            $weight = null;
             $err = null;
             $cents = null;
             $stock = null;
@@ -453,6 +466,15 @@ class DashboardController extends Controller
                     }
                 }
             }
+            if ($err === null && $weightRaw !== '') {
+                if (! preg_match('/^\d+$/', $weightRaw)) {
+                    $err = 'weight must be a whole number (grams)';
+                } elseif ((int) $weightRaw > 10000000) {
+                    $err = 'weight too large';
+                } else {
+                    $weight = (int) $weightRaw;
+                }
+            }
             if ($err !== null) {
                 $skipped[] = 'Line '.$line.': '.$err;
 
@@ -463,6 +485,7 @@ class DashboardController extends Controller
                 $upd = ['price' => $cents, 'updated_at' => now()];
                 if ($match->type === 'physical' && $type === 'physical') {
                     $upd['stock'] = $stock;
+                    $upd['weight'] = $weight;
                 }
                 if ($desc !== '') {
                     $upd['description'] = $desc;
@@ -480,7 +503,7 @@ class DashboardController extends Controller
 
                 continue;
             }
-            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'description' => $desc !== '' ? $desc : null, 'category' => $cat !== '' ? $cat : null, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
+            DB::table('products')->insert(['store_id' => $s->id, 'name' => $name, 'description' => $desc !== '' ? $desc : null, 'category' => $cat !== '' ? $cat : null, 'type' => $type, 'price' => $cents, 'stock' => $type === 'physical' ? $stock : null, 'weight' => $type === 'physical' ? $weight : null, 'file_path' => null, 'active' => $type === 'physical' ? 1 : 0, 'created_at' => now(), 'updated_at' => now()]);
             $added++;
             if ($type === 'digital') {
                 $digital++;
@@ -499,7 +522,7 @@ class DashboardController extends Controller
     {
         $this->merchant($r);
 
-        return response("name,type,price,stock,description,category\nSample mug,physical,25.00,10,Ceramic mug 350ml,Kitchen\nE-guide,digital,9.99,,Step-by-step ebook (PDF),Guides\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
+        return response("name,type,price,stock,description,category,weight\nSample mug,physical,25.00,10,Ceramic mug 350ml,Kitchen,350\nE-guide,digital,9.99,,Step-by-step ebook (PDF),Guides,\n", 200, ['Content-Type' => 'text/csv', 'Content-Disposition' => 'attachment; filename="products-template.csv"']);
     }
 
     public function productUpdate(Request $r, int $id)
@@ -507,7 +530,7 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($p, 404);
-        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean', 'featured' => 'nullable|boolean']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'category' => 'nullable|string|max:30', 'price' => 'required|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'nullable|integer|min:0|max:1000000', 'weight' => 'nullable|integer|min:0|max:10000000', 'photos' => 'nullable|array|max:4', 'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:5120', 'file' => 'nullable|file|max:10240', 'active' => 'required|boolean', 'remove_image' => 'nullable|boolean', 'remove_file' => 'nullable|boolean', 'featured' => 'nullable|boolean']);
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
@@ -516,7 +539,7 @@ class DashboardController extends Controller
             return back()->withErrors(['stock' => 'Enter physical stock.']);
         }if ($p->type === 'digital' && $v['active'] && ! $r->hasFile('file') && (! $p->file_path || $removingFile)) {
             return back()->withErrors(['active' => 'A visible digital product needs a file on record. Upload one or hide the product first.']);
-        }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'active' => $v['active'], 'updated_at' => now()];
+        }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'weight' => $p->type === 'physical' ? ($v['weight'] ?? null) : null, 'active' => $v['active'], 'updated_at' => now()];
         if ($r->has('description')) {
             $upd['description'] = $v['description'] ?? null;
         }if ($r->has('category')) {
@@ -557,11 +580,11 @@ class DashboardController extends Controller
         $s = $this->merchant($r);
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $id)->whereNull('parent_id')->first();
         abort_unless($p && $p->type === 'physical', 404);
-        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000']);
+        $v = $r->validate(['name' => 'required|string|min:2|max:24', 'description' => 'nullable|string|max:200', 'price' => 'nullable|regex:/^\d{1,7}(\.\d{1,2})?$/', 'stock' => 'required|integer|min:0|max:1000000', 'weight' => 'nullable|integer|min:0|max:10000000']);
         $cents = isset($v['price']) && $v['price'] !== '' ? (int) round(((float) $v['price']) * 100) : (int) $p->price;
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero, or leave it blank to use the base price.'])->withInput();
-        }DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $p->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'type' => 'physical', 'price' => $cents, 'stock' => $v['stock'], 'file_path' => null, 'image_path' => null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        }DB::table('products')->insert(['store_id' => $s->id, 'parent_id' => $p->id, 'name' => $v['name'], 'description' => $v['description'] ?? null, 'type' => 'physical', 'price' => $cents, 'stock' => $v['stock'], 'weight' => $v['weight'] ?? null, 'file_path' => null, 'image_path' => null, 'active' => 1, 'created_at' => now(), 'updated_at' => now()]);
         $this->audit($r, 'product.variant_created', $s->id, (string) $id);
 
         return back()->with('message', 'Variant "'.$v['name'].'" added to '.$p->name.'. Customers see it as '.$p->name.' — '.$v['name'].'.');
@@ -622,7 +645,7 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/']], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'free_shipping_over' => 'nullable|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/'], 'sendbox_enabled' => 'nullable|boolean', 'sendbox_key' => ['nullable', 'string', 'max:255']], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
         $stateRaw = trim((string) ($v['state'] ?? ''));
         $state = $stateRaw === '' ? null : Shipping::normalize($stateRaw);
         if ($stateRaw !== '' && $state === null) {
@@ -640,7 +663,11 @@ class DashboardController extends Controller
         }
         $ship = array_values(array_unique($ship));
         sort($ship);
-        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'updated_at' => now()];
+        $sendboxKey = trim((string) ($v['sendbox_key'] ?? ''));
+        if ($sendboxKey !== '' && ! Sendbox::keyAllowed($sendboxKey)) {
+            return back()->withErrors(['sendbox_key' => 'A Sendbox LIVE secret key must start with sk_live_ (sk_test_ keys only work when APP_ENV=local).'])->withInput($r->except('sendbox_key'));
+        }
+        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'updated_at' => now()];
         // Preserve address/colour for older clients that only post the
         // fulfilment fields above.
         if ($r->exists('address')) {
@@ -649,6 +676,9 @@ class DashboardController extends Controller
         }
         if ($r->exists('storefront_color') && trim((string) ($v['storefront_color'] ?? '')) !== '') {
             $upd['storefront_color'] = StorefrontTheme::normalize((string) $v['storefront_color']) ?? StorefrontTheme::DEFAULT;
+        }
+        if ($r->exists('sendbox_key') && trim((string) ($v['sendbox_key'] ?? '')) !== '') {
+            $upd['sendbox_key'] = $sendboxKey;
         }
         DB::table('stores')->where('id', $s->id)->update($upd);
         $this->audit($r, 'store.settings', $s->id);
@@ -741,6 +771,54 @@ class DashboardController extends Controller
         return view('admin-orders', ['orders' => $q->orderByDesc('store_orders.id')->paginate(25)->withQueryString(), 'q' => $term, 'payment' => $payment, 'fulfillment' => $fulfillment, 'stale' => (bool) $r->query('stale'), 'staleCount' => DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subDay())->count()]);
     }
 
+    // CSV export of orders for accounting. Merchant export is scoped to their
+    // store; the admin export covers every store and adds a store column.
+    public function orderExport(Request $r)
+    {
+        $s = $this->merchant($r);
+        $orders = DB::table('store_orders')->where('store_id', $s->id)->orderBy('id')->get();
+
+        return $this->ordersCsv($orders, 'orders-'.$s->id.'.csv', false);
+    }
+
+    public function adminOrderExport(Request $r)
+    {
+        $this->admin($r);
+        $orders = DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')
+            ->select('store_orders.*', 'stores.name as store_name')->orderBy('store_orders.id')->get();
+
+        return $this->ordersCsv($orders, 'all-orders.csv', true);
+    }
+
+    private function ordersCsv($orders, string $filename, bool $withStore)
+    {
+        $headers = ['reference', 'created_at', 'customer_phone', 'email', 'method', 'address', 'delivery_state', 'items', 'item_subtotal', 'discount', 'coupon_code', 'shipping_rate', 'shipping_carrier', 'amount', 'currency', 'payment_status', 'fulfillment_status'];
+        if ($withStore) {
+            array_unshift($headers, 'store');
+        }
+
+        return response()->streamDownload(function () use ($orders, $headers, $withStore) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, $headers);
+            foreach ($orders as $o) {
+                $items = json_decode((string) $o->items, true) ?: [];
+                $itemTotal = 0;
+                $names = [];
+                foreach ($items as $i) {
+                    $qty = (int) ($i['quantity'] ?? 1);
+                    $itemTotal += (int) ($i['price'] ?? 0) * $qty;
+                    $names[] = ($i['name'] ?? 'Item').' x'.$qty;
+                }
+                $row = [$o->reference, $o->created_at, $o->phone, $o->email, $o->method, $o->address, $o->delivery_state, implode('; ', $names), number_format($itemTotal / 100, 2, '.', ''), number_format(((int) ($o->discount ?? 0)) / 100, 2, '.', ''), $o->coupon_code, $o->shipping_rate !== null ? number_format(((int) $o->shipping_rate) / 100, 2, '.', '') : '', $o->shipping_carrier, number_format(((int) $o->amount) / 100, 2, '.', ''), $o->currency, $o->payment_status, $o->fulfillment_status];
+                if ($withStore) {
+                    array_unshift($row, $o->store_name ?? '');
+                }
+                fputcsv($out, $row);
+            }
+            fclose($out);
+        }, $filename, ['Content-Type' => 'text/csv']);
+    }
+
     public function orderCancel(Request $r, int $id)
     {
         $this->admin($r);
@@ -830,6 +908,21 @@ class DashboardController extends Controller
         $this->audit($r, 'order.'.$v['status'], $s->id, (string) $id);
         if ($v['status'] === 'ready' && $physical && ! $wasReady) {
             OrderCode::sendReadyEmail($o);
+        }
+        // Automatic customer notification on customer-facing transitions:
+        // WhatsApp template when the store has one configured (silently
+        // skipped otherwise), and an email once the order is fulfilled.
+        if (in_array($v['status'], ['ready', 'dispatched', 'fulfilled'], true)) {
+            if (! empty($s->whatsapp_template)) {
+                try {
+                    (new Commerce)->sendTemplate($s, $o->phone, $o->reference, ucfirst($v['status']));
+                } catch (\Throwable $e) {
+                    logger()->warning('order_status_template_failed', ['order_id' => $o->id, 'status' => $v['status'], 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300)]);
+                }
+            }
+            if ($v['status'] === 'fulfilled') {
+                OrderCode::sendFulfilledEmail($o);
+            }
         }
 
         return back()->with('message', 'Fulfillment status updated. Courier booking remains manual.');

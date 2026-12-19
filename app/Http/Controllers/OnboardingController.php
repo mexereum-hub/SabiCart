@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\Shipping;
 use App\Services\StorefrontTheme;
 use App\Services\Verification;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -199,7 +200,7 @@ class OnboardingController extends Controller
         ];
     }
 
-    private function runVerification(Request $r, object $s, array $profile, array $v): \Illuminate\Http\RedirectResponse
+    private function runVerification(Request $r, object $s, array $profile, array $v): RedirectResponse
     {
         $type = $v['business_type'] === 'registered' ? 'registered' : 'individual';
         if ($type === 'registered') {

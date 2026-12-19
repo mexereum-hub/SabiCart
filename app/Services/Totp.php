@@ -71,7 +71,7 @@ class Totp
             }$bits .= str_pad(decbin($map[$c]), 5, '0', STR_PAD_LEFT);
         }
         for ($i = 0; $i + 8 <= strlen($bits); $i += 8) {
-            $out .= chr(bindec(substr($bits,$i,8)));
+            $out .= chr(bindec(substr($bits, $i, 8)));
         }
 
         return $out;

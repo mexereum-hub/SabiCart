@@ -16,7 +16,7 @@ class ActivationController extends Controller
             return redirect($this->nextUrl($u));
         }
 
-return view('activate', ['phone' => $u->phone]);
+        return view('activate', ['phone' => $u->phone]);
     }
 
     private function nextUrl(object $u): string

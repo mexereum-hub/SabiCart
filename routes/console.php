@@ -25,7 +25,7 @@ Artisan::command('store:work', function () {
         $lock->release();
     }
 
-return 0;
+    return 0;
 })->purpose('Process webhooks, checkout and outbound messages');
 Artisan::command('platform:admin', function () {
     if (DB::table('users')->where('role', 'superadmin')->exists()) {
@@ -122,7 +122,7 @@ Artisan::command('platform:billing-probe {--subscription=} {--reference=} {--eve
         $this->line('  #'.$e->id.' '.$e->status.' (attempts '.$e->attempts.') '.$e->updated_at);
     }
 
-return 0;
+    return 0;
 })->purpose('Probe Paystack billing: key, subscription, transaction verify, recent webhook events');
 Artisan::command('store:cart-recovery', function () {
     $nudged = 0;
@@ -205,7 +205,7 @@ Artisan::command('store:reconcile-orders {--store=} {--limit=100} {--dry-run}', 
         $this->warn($err);
     }
 
-return $r['failed'] > 0 ? 1 : 0;
+    return $r['failed'] > 0 ? 1 : 0;
 })->purpose('Verify pending store orders against Paystack and mark paid ones paid');
 Artisan::command('platform:digest', function () {
     $h = Health::snapshot();
@@ -221,7 +221,7 @@ Artisan::command('platform:digest', function () {
 
         return 1;
     }
-    $body = "SabiCart daily digest — ".count($issues)." item(s) need attention:\n\n".implode("\n", array_map(fn ($i) => '• '.$i, $issues))."\n\nLive dashboard: ".url('/admin/health')."\n— SabiCart";
+    $body = 'SabiCart daily digest — '.count($issues)." item(s) need attention:\n\n".implode("\n", array_map(fn ($i) => '• '.$i, $issues))."\n\nLive dashboard: ".url('/admin/health')."\n— SabiCart";
     $sent = 0;
     foreach ($admins as $a) {
         try {

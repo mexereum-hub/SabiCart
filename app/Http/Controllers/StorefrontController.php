@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\Catalog;
 use App\Services\ProductName;
 use App\Services\Storefront;
+use App\Services\StorefrontTheme;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
@@ -16,6 +17,7 @@ class StorefrontController extends Controller
         if (! Catalog::active($s)) {
             return $this->offline($s);
         }
+        $this->trackView($s);
 
         $q = mb_substr(trim((string) $r->query('q', '')), 0, 60);
         $cat = mb_substr(trim((string) $r->query('cat', '')), 0, 30);
@@ -96,6 +98,7 @@ class StorefrontController extends Controller
 
         $p = DB::table('products')->where('store_id', $s->id)->where('id', $product)->where('active', 1)->first();
         abort_unless($p !== null, 404);
+        $this->trackView($s);
 
         if ($p->parent_id) {
             $parent = DB::table('products')->where('store_id', $s->id)->where('id', $p->parent_id)->where('active', 1)->first();
@@ -114,7 +117,7 @@ class StorefrontController extends Controller
             $images = Catalog::imagePaths($variants->first());
         }
 
-        $options = $variants->map(function ($v) use ($s) {
+        $options = $variants->map(function ($v) {
             $images = Catalog::imagePaths($v);
 
             return [
@@ -243,6 +246,69 @@ class StorefrontController extends Controller
         return redirect()->away('https://wa.me/'.$number.'?text='.rawurlencode('WEBORDER '.$token));
     }
 
+    // PWA manifest — makes the storefront installable on Android/iOS.
+    public function manifest(Request $r, string $store)
+    {
+        $s = $this->store($store);
+        $base = Storefront::link($s);
+
+        return response()->json([
+            'name' => $s->name.' — Shop',
+            'short_name' => mb_substr($s->name, 0, 12),
+            'description' => 'Shop '.$s->name.' online.',
+            'start_url' => $base.'/',
+            'scope' => $base.'/',
+            'display' => 'standalone',
+            'background_color' => '#ffffff',
+            'theme_color' => StorefrontTheme::palette($s)['brand'],
+            'icons' => [
+                ['src' => asset('branding/sabicart-icon.svg'), 'sizes' => 'any', 'type' => 'image/svg+xml', 'purpose' => 'any'],
+            ],
+        ]);
+    }
+
+    // Per-store service worker (scope is limited to /s/{store}/ by its URL).
+    // Network-first for pages so prices/stock stay fresh; cache-first for
+    // static assets and product images so browsing survives spotty networks.
+    public function serviceWorker(Request $r, string $store)
+    {
+        $s = $this->store($store);
+        $cache = 'sabicart-store-'.$s->id.'-v1';
+        $precache = json_encode([asset('storefront.css'), asset('branding/sabicart-icon.svg')]);
+        $offline = json_encode('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;text-align:center;padding:20px"><div><h2>You\'re offline</h2><p>Reconnect to keep shopping — your cart is saved on the server.</p></div>');
+
+        $js = <<<JS
+const CACHE = '{$cache}';
+const PRECACHE = {$precache};
+const OFFLINE = {$offline};
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (e.request.mode === 'navigate') {
+    e.respondWith(fetch(e.request).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+      return res;
+    }).catch(() => caches.match(e.request).then(r => r || new Response(OFFLINE, { headers: { 'Content-Type': 'text/html' } }))));
+    return;
+  }
+  const cacheable = url.pathname.startsWith('/media/') || url.pathname.includes('storefront.css') || url.pathname.includes('/branding/');
+  if (!cacheable) return;
+  e.respondWith(caches.match(e.request).then(r => r || fetch(e.request).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+    return res;
+  })));
+});
+JS;
+
+        return response($js, 200, ['Content-Type' => 'application/javascript; charset=utf-8', 'Cache-Control' => 'no-cache']);
+    }
+
     private function store(string $handle): object
     {
         $store = Storefront::resolve($handle);
@@ -258,6 +324,22 @@ class StorefrontController extends Controller
             'cartCount' => 0,
             'cartSubtotal' => 0,
         ], 503);
+    }
+
+    // Daily storefront view counter — powers the merchant analytics card.
+    private function trackView(object $s): void
+    {
+        try {
+            $day = now()->toDateString();
+            $hit = DB::table('storefront_stats')->where('store_id', $s->id)->where('day', $day);
+            if ($hit->exists()) {
+                $hit->increment('views');
+            } else {
+                DB::table('storefront_stats')->insert(['store_id' => $s->id, 'day' => $day, 'views' => 1, 'created_at' => now(), 'updated_at' => now()]);
+            }
+        } catch (\Throwable) {
+            // Analytics must never break the storefront.
+        }
     }
 
     private function key(object $s): string
