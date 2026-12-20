@@ -3,9 +3,11 @@
 namespace App\Providers;
 
 use App\Services\EnvFile;
+use App\Services\StorefrontTheme;
 use App\Session\PhpCompatibleFileSessionHandler;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -34,6 +36,14 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->make('session')->extend('file', function ($app) {
             return new PhpCompatibleFileSessionHandler($app['files'], $app['config']['session.files'], $app['config']['session.lifetime']);
+        });
+        View::composer('storefront.*', function ($view) {
+            $store = $view->getData()['store'] ?? null;
+            if (! $store) {
+                return;
+            }
+            $view->with('shopUrl', url('/s/'.($store->slug ?: $store->id)));
+            $view->with('sfTheme', StorefrontTheme::palette($store));
         });
         if ($this->app->runningInConsole()) {
             return;

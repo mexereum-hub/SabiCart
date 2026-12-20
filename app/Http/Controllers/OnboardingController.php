@@ -32,14 +32,43 @@ class OnboardingController extends Controller
     {
         $s = $this->store($r);
 
+        $status = $s->verification_status ?: 'unverified';
+        $statusLabel = ['verified' => 'Verified', 'pending' => 'Pending review', 'failed' => 'Verification failed', 'unverified' => 'Not started'][$status] ?? ucfirst($status);
+        $homeState = Shipping::merchantState($s);
+        $coverage = $homeState ? array_merge([$homeState], Shipping::shipStates($s)) : [];
+        $color = StorefrontTheme::color($s);
+        $currentState = old('state', $homeState);
+        $currentColor = StorefrontTheme::normalize(old('storefront_color', $color)) ?? $color;
+        $selectedShip = old('ship_states', array_values(array_unique(array_merge($currentState ? [$currentState] : [], Shipping::shipStates($s)))));
+        $selectedShip = is_array($selectedShip) ? $selectedShip : [];
+        if ($currentState) {
+            $selectedShip = array_values(array_unique(array_merge([$currentState], $selectedShip)));
+        }
+        $currentType = old('business_type', $s->business_type ?: 'registered');
+        if (! in_array($currentType, ['registered', 'individual'], true)) {
+            $currentType = 'registered';
+        }
+
         return view('onboarding', [
             'store' => $s,
             'statesList' => Shipping::STATES,
             'presets' => StorefrontTheme::presets(),
             'shipStates' => Shipping::shipStates($s),
-            'selectedColor' => StorefrontTheme::color($s),
+            'selectedColor' => $color,
             'onboarded' => $s->onboarded_at !== null,
             'verified' => ($s->verification_status ?? '') === 'verified',
+            'status' => $status,
+            'statusLabel' => $statusLabel,
+            'homeState' => $homeState,
+            'coverage' => $coverage,
+            'color' => $color,
+            'currentState' => $currentState,
+            'currentColor' => $currentColor,
+            'selectedShip' => $selectedShip,
+            'palette' => StorefrontTheme::palette($currentColor),
+            'currentType' => $currentType,
+            'isRegistered' => $currentType === 'registered',
+            'cacValue' => old('cac_number', $s->business_registration_number),
         ]);
     }
 

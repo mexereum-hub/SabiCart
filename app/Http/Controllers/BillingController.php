@@ -24,7 +24,9 @@ class BillingController extends Controller
             return redirect('/merchant');
         }
 
-        return view('subscription', ['store' => $s, 'subscription' => $sub, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
+        $subActive = $sub && $sub->status === 'active' && $sub->paid_until && strtotime($sub->paid_until) > time();
+
+        return view('subscription', ['store' => $s, 'subscription' => $sub, 'subActive' => $subActive, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
     }
 
     // Merchant agrees to the 3% per-order commission plan during onboarding

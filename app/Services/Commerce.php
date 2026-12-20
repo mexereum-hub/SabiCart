@@ -237,7 +237,7 @@ class Commerce
     // Delivery charge for a checkout: free over the merchant's threshold,
     // otherwise a Sendbox quote when enabled, otherwise the flat delivery_fee.
     // Returns ['rate' => int (kobo), 'carrier' => string|null].
-    private function deliveryCharge(object $s, array $state): array
+    private function deliveryCharge(object $s, array $state, string $phone = ''): array
     {
         $flatRate = (int) ($s->delivery_fee ?? 0);
         if ($state['method'] !== 'delivery') {
@@ -265,9 +265,23 @@ class Commerce
 
         try {
             $quote = Sendbox::quote([
-                'origin_state' => $origin,
-                'destination_state' => $destination,
-                'weight_grams' => $weight,
+                'origin' => [
+                    'name' => $s->name,
+                    'street' => $s->address ?? null,
+                    'state' => $origin,
+                    'country' => 'NG',
+                    'phone' => $s->whatsapp_number ?? null,
+                ],
+                'destination' => [
+                    'street' => $state['address'] ?? null,
+                    'state' => $destination,
+                    'country' => 'NG',
+                    'phone' => $phone,
+                    'email' => $state['email'] ?? null,
+                ],
+                'weight_kg' => $weight / 1000,
+                'total_value' => $this->cartSubtotal($s, $state['cart']) / 100,
+                'currency' => $s->currency,
             ], (string) $s->sendbox_key);
 
             return ['rate' => (int) $quote['amount'], 'carrier' => $quote['carrier']];
@@ -645,7 +659,7 @@ class Commerce
     {
         if (empty($state['email'])) {
             $state['step'] = 'email';
-            $charge = $this->deliveryCharge($s, $state);
+            $charge = $this->deliveryCharge($s, $state, $phone);
             $deliveryLine = $state['method'] === 'delivery'
                 ? ' + delivery fee '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '')
                 : '';
@@ -726,7 +740,7 @@ class Commerce
             }
             $state['delivery_state'] = $deliveryState;
         }
-        $charge = $this->deliveryCharge($s, $state);
+        $charge = $this->deliveryCharge($s, $state, $phone);
         $total = $subtotal + $charge['rate'];
         $discount = 0;
         $couponCode = null;

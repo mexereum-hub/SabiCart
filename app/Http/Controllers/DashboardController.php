@@ -304,7 +304,19 @@ class DashboardController extends Controller
         $commissionTotal = (int) ($paidTotals->commission ?? 0);
         $netTotal = $paidTotal - $commissionTotal;
 
-        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd'), 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'), 'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'), 'unpaidOrders' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'pending')->count()]]);
+        $daily = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd');
+        $dailyMax = max(1, (int) $daily->max());
+        $bars = [];
+        for ($i = 13; $i >= 0; $i--) {
+            $d = now()->subDays($i);
+            $t = (int) ($daily[$d->toDateString()] ?? 0);
+            $bars[] = ['day' => $d, 'total' => $t, 'pct' => max(2, $t / $dailyMax * 100)];
+        }
+        $variantsByParent = $products->getCollection()->whereNotNull('parent_id')->groupBy('parent_id');
+        $galleryCounts = $products->getCollection()->mapWithKeys(fn ($p) => [$p->id => is_array(json_decode((string) ($p->gallery ?? ''), true)) ? count(json_decode((string) $p->gallery, true)) : 0]);
+        $settingsColor = StorefrontTheme::normalize(old('storefront_color')) ?? StorefrontTheme::color($s);
+
+        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => $daily, 'bars' => $bars, 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'), 'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'), 'unpaidOrders' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'pending')->count()], 'variantsByParent' => $variantsByParent, 'galleryCounts' => $galleryCounts, 'settingsColor' => $settingsColor, 'settingsPalette' => StorefrontTheme::palette($settingsColor)]);
     }
 
     private function topProducts(int $storeId): array
@@ -665,7 +677,7 @@ class DashboardController extends Controller
         sort($ship);
         $sendboxKey = trim((string) ($v['sendbox_key'] ?? ''));
         if ($sendboxKey !== '' && ! Sendbox::keyAllowed($sendboxKey)) {
-            return back()->withErrors(['sendbox_key' => 'A Sendbox LIVE secret key must start with sk_live_ (sk_test_ keys only work when APP_ENV=local).'])->withInput($r->except('sendbox_key'));
+            return back()->withErrors(['sendbox_key' => 'Enter your Sendbox access token from developers.sendbox.co. Sandbox-test it against the staging URL before enabling quotes.'])->withInput($r->except('sendbox_key'));
         }
         $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'updated_at' => now()];
         // Preserve address/colour for older clients that only post the
@@ -736,7 +748,7 @@ class DashboardController extends Controller
         abort_unless($o, 404);
         $items = OrderItems::for($o);
 
-        return view('order', ['o' => $o, 's' => $s, 'items' => $items, 'physical' => collect($items)->contains(fn ($i) => $i['type'] === 'physical'), 'admin' => false]);
+        return view('order', ['o' => $o, 's' => $s, 'items' => $items, 'physical' => collect($items)->contains(fn ($i) => $i['type'] === 'physical'), 'isAdmin' => false]);
     }
 
     public function adminHealth(Request $r)
@@ -843,7 +855,7 @@ class DashboardController extends Controller
         $s = DB::table('stores')->where('id', $o->store_id)->first();
         abort_unless($s, 404);
 
-        return view('order', ['o' => $o, 's' => $s, 'items' => OrderItems::for($o), 'admin' => true]);
+        return view('order', ['o' => $o, 's' => $s, 'items' => OrderItems::for($o), 'isAdmin' => true]);
     }
 
     public function orderRefund(Request $r, int $id)
