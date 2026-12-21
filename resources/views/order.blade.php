@@ -1,6 +1,6 @@
 @extends ('layout', ['title'=>'Order'])
 @section ('content')
-    <a class="back" href="{{ $isAdmin ? '/admin/orders' : '/merchant#orders' }}"
+    <a class="back" href="{{ $isAdmin ? '/admin/orders' : '/merchant/orders' }}"
         >← Back to orders</a
     >
     <div class="page-head">

@@ -17,9 +17,11 @@
         <section>
             <h2>Checkout pending</h2>
             <p>
-                Reference {{ $billingPending->reference }} is awaiting confirmation.
+                Reference {{ $billingPending->reference }} is awaiting
+                confirmation.
                 @if ($billingPending->checkout_url)
-                    <a href="{{ $billingPending->checkout_url }}">Continue to Paystack checkout</a
+                    <a href="{{ $billingPending->checkout_url }}"
+                        >Continue to Paystack checkout</a
                     >.
                 @else
                     Ask the administrator to reconcile it before retrying.
@@ -52,8 +54,12 @@
         @endforelse
         @if ($subscription && $subscription->paid_until)
             <p class="muted">
-                Current subscription: {{ $subscription->plan_name }} ({{ $subscription->cancel_at_period_end ? 'cancels' : $subscription->status }}), paid through {{ $subscription->paid_until }}.
-                @if ($subscription->cancel_at_period_end) It ends on that date — choose a plan to keep your store running.@endif
+                Current subscription: {{ $subscription->plan_name }} ({{ $subscription->cancel_at_period_end ? 'cancels' : $subscription->status }}),
+                paid through {{ $subscription->paid_until }}.
+                @if ($subscription->cancel_at_period_end)
+                    It ends on that date — choose a plan to keep your store
+                    running.
+                @endif
             </p>
         @endif
     </section>

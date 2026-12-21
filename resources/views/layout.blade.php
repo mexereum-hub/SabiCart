@@ -51,13 +51,13 @@
                     >Overview</a
                 ><a href="/account">Account security</a>
                 @if (auth()->user()->role==='merchant')
-                    <a href="/merchant#orders">Orders</a
-                    ><a href="/merchant#analytics">Analytics</a
-                    ><a href="/merchant#products">Products</a
-                    ><a href="/merchant#storefront">Storefront</a
+                    <a href="/merchant/orders">Orders</a
+                    ><a href="/merchant/products">Products</a
+                    ><a href="/merchant/coupons">Coupons</a
+                    ><a href="/merchant/analytics">Analytics</a
                     ><a href="/merchant/onboarding">Store setup</a
-                    ><a href="/merchant#settings">Fulfillment</a
-                    ><a href="/merchant#billing">Billing &amp; earnings</a
+                    ><a href="/merchant/settings">Fulfillment</a
+                    ><a href="/merchant/billing">Billing &amp; earnings</a
                     ><a href="/merchant/ads">Ads</a>
                 @else
                     <a href="/admin#stores">Stores</a

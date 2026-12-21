@@ -1,0 +1,102 @@
+@extends ('layout', ['title'=>'Billing · '.$store->name])
+@section ('content')
+    <div class="page-head">
+        <div>
+            <div class="eyebrow">{{ strtoupper($store->name) }}</div>
+            <h1>Billing &amp; earnings</h1>
+            <p>Choose a subscription plan or the 3% per-order commission plan. SabiCart collects customer payments and settles your net earnings offline.</p>
+        </div>
+    </div>
+    @include ('merchant._notices')
+    <section id="billing">
+        <div class="columns">
+            <section>
+                <h3>Current plan</h3>
+                @if ($store->billing_model==='commission' && $store->commission_agreed_at)
+                    <p><strong>3% per order.</strong> Agreed {{ $store->commission_agreed_at }}. SabiCart takes 3% of each paid order; unpaid, cancelled and refunded orders are not charged.</p>
+                @else
+                    <p><strong>Subscription.</strong> Your plan unlocks the dashboard and carries no per-order commission.</p>
+                @endif
+                @if ($subscription)
+                    <div class="subscription">
+                        <strong>{{ $subscription->plan_name }}</strong
+                        ><span class="badge">{{ $subscription->status }}</span
+                        ><small
+                            >Paid through {{ $subscription->paid_until ?? '—' }}</small
+                        >
+                    </div>
+                    @if ($subscription->cancel_at_period_end)
+                        <p class="muted">This subscription ends on {{ \Illuminate\Support\Carbon::parse($subscription->paid_until)->toFormattedDateString() }}. You keep full access until then.</p>
+                    @elseif ($subscription->status==='active'&&$subscription->paid_until&&strtotime($subscription->paid_until)>time())
+                        <form
+                            method="post"
+                            action="/merchant/subscription/cancel"
+                            onsubmit="return confirm('End your subscription? You keep access until {{ \Illuminate\Support\Carbon::parse($subscription->paid_until)->toFormattedDateString() }} and will not be charged again.')"
+                        >
+                            @csrf
+                            <button class="quiet">Cancel subscription</button>
+                        </form>
+                    @endif
+                @elseif ($store->billing_model!=='commission')
+                    <p class="empty">No subscription yet.</p>
+                @endif
+            </section>
+            <section>
+                <h3>Earnings</h3>
+                <div class="compact-list">
+                    <div>
+                        <span>Paid sales</span
+                        ><span
+                            >{{ \App\Services\Money::format((int)$paidTotal,$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>SabiCart commission (3%)</span
+                        ><span
+                            >-{{ \App\Services\Money::format((int)$commissionTotal,$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span><strong>Your net earnings</strong></span
+                        ><span
+                            ><strong
+                                >{{ \App\Services\Money::format((int)$netTotal,$store->currency) }}</strong
+                            ></span
+                        >
+                    </div>
+                </div>
+                <p class="muted">Only paid orders count. Unpaid, cancelled, disputed and refunded orders are excluded automatically. Commission is 3% of the order total, rounded to the nearest kobo.</p>
+            </section>
+        </div>
+        @if ($billingPending)
+            <p>A previous subscription checkout is pending. Reference: {{ $billingPending->reference }}</p>
+            @if ($billingPending->checkout_url)
+                <p><a href="{{ $billingPending->checkout_url }}">Continue to Paystack checkout</a></p>
+            @else
+                <p>Ask the administrator to reconcile this reference before trying again.</p>
+            @endif
+        @endif
+        @foreach ($plans as $plan)
+            <form
+                method="post"
+                action="/merchant/subscription"
+                class="plan-row"
+            >
+                @csrf
+                <input
+                    type="hidden"
+                    name="plan_id"
+                    value="{{ $plan->id }}"
+                /><span
+                    ><strong>{{ $plan->name }}</strong
+                    ><small
+                        >{{ \App\Services\Money::format((int)$plan->amount,$plan->currency) }} · {{ $plan->duration_months == 12 ? 'Yearly' : ($plan->duration_months == 1 ? 'Monthly' : 'Every '.$plan->duration_months.' months') }}</small
+                    ></span
+                ><button class="quiet">
+                    {{ $store->billing_model==='commission' ? 'Switch to plan' : 'Choose plan' }}
+                </button>
+            </form>
+        @endforeach
+        <p class="muted">Plan changes and cancellation require the platform administrator to reconcile with Paystack. Paying for a plan switches a commission store back to subscription billing.</p>
+    </section>
+@endsection

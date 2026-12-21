@@ -7,10 +7,17 @@
         <p>Depending on whether you are a merchant or a shopper, the following may be subject to deletion:</p>
         <ul>
             <li>
-                <strong>Merchants:</strong> account details, store name and settings, store address, delivery regions, storefront colour, business registration details (CAC number, registered business name), verification records (including masked BVN reference and verification outcome), shipping weight data, subscription and billing records, and product catalogue data.
+                <strong>Merchants:</strong> account details, store name and
+                settings, store address, delivery regions, storefront colour,
+                business registration details (CAC number, registered business
+                name), verification records (including masked BVN reference and
+                verification outcome), shipping weight data, subscription and
+                billing records, and product catalogue data.
             </li>
             <li>
-                <strong>Shoppers:</strong> WhatsApp number, cart contents, order and payment status, email address for receipts and digital delivery, delivery address, and conversation state.
+                <strong>Shoppers:</strong> WhatsApp number, cart contents, order
+                and payment status, email address for receipts and digital
+                delivery, delivery address, and conversation state.
             </li>
         </ul>
 
@@ -102,9 +109,9 @@
             </li>
             <li>
                 <strong>Sendbox.</strong> Where calculated delivery rates are
-                enabled, shipment details are processed through Sendbox. Requests
-                about shipment data should be made to Sendbox under its own
-                privacy policy, alongside any request to us.
+                enabled, shipment details are processed through Sendbox.
+                Requests about shipment data should be made to Sendbox under its
+                own privacy policy, alongside any request to us.
             </li>
         </ul>
         <p>Deleting your data with us does not automatically delete data held by Meta, Paystack, Korapay or Sendbox.</p>

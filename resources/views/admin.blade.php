@@ -15,22 +15,34 @@
         <div>
             <span>Subscription revenue</span
             ><strong class="word">
-                @forelse ($subscriptionRevenue as $c) {{ \App\Services\Money::format((int)$c->total,$c->currency) }}@if (!$loop->last) · @endif @empty None
-                yet @endforelse</strong
+                @forelse ($subscriptionRevenue as $c)
+                    {{ \App\Services\Money::format((int)$c->total,$c->currency) }}
+                    @if (!$loop->last) · @endif
+                @empty
+                    None yet
+                @endforelse</strong
             ><small>Verified subscription charges</small>
         </div>
         <div>
             <span>Commission earned</span
             ><strong class="word">
-                @forelse ($commissionRevenue as $c) {{ \App\Services\Money::format((int)$c->total,$c->currency) }}@if (!$loop->last) · @endif @empty None
-                yet @endforelse</strong
+                @forelse ($commissionRevenue as $c)
+                    {{ \App\Services\Money::format((int)$c->total,$c->currency) }}
+                    @if (!$loop->last) · @endif
+                @empty
+                    None yet
+                @endforelse</strong
             ><small>3% of paid commission-plan orders</small>
         </div>
         <div>
             <span>Total platform earnings</span
             ><strong class="word">
-                @forelse ($totalEarnings as $c) {{ \App\Services\Money::format((int)$c->total,$c->currency) }}@if (!$loop->last) · @endif @empty None
-                yet @endforelse</strong
+                @forelse ($totalEarnings as $c)
+                    {{ \App\Services\Money::format((int)$c->total,$c->currency) }}
+                    @if (!$loop->last) · @endif
+                @empty
+                    None yet
+                @endforelse</strong
             ><small>Subscriptions + order commission</small>
         </div>
         <div>
@@ -336,9 +348,12 @@
                 </form>
                 <h3>Billing &amp; earnings</h3>
                 <p>
-                    <strong>{{ $s->billing_model==='commission' ? '3% per order commission' : 'Subscription plan' }}</strong>
+                    <strong
+                        >{{ $s->billing_model==='commission' ? '3% per order commission' : 'Subscription plan' }}</strong
+                    >
                     @if ($s->billing_model==='commission' && $s->commission_agreed_at) · agreed{{ $s->commission_agreed_at }} @endif
-                    · Platform earned {{ \App\Services\Money::format((int)$s->commission_earned,$s->currency) }} · Merchant net {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}
+                    · Platform earned {{ \App\Services\Money::format((int)$s->commission_earned,$s->currency) }} ·
+                    Merchant net {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}
                 </p>
                 <p class="muted">Delivery coverage: {{ \App\Services\Shipping::coverageLabel($s) }}.</p>
                 <p class="muted">Store address: {{ $s->address ?: 'Not set' }} · Storefront colour: <span class="swatch" style="background:{{ \App\Services\StorefrontTheme::color($s) }}"></span>{{ \App\Services\StorefrontTheme::color($s) }} · Store setup: {{ $s->onboarded_at ? 'completed '.$s->onboarded_at : (($s->onboarding_required ?? 0) ? 'pending merchant onboarding' : 'legacy / not required') }}</p>
@@ -455,11 +470,13 @@
         </div>
         <p>
             @if (\App\Services\Korapay::configured())
-                Korapay is connected. If the service is unavailable, onboarding saves the merchant's details and marks verification as
+                Korapay is connected. If the service is unavailable, onboarding
+                saves the merchant's details and marks verification as
                 <strong>pending</strong>
                 for manual review in the store details below.
             @else
-                Add a live Korapay secret key to run automatic checks. Until then, new verifications are saved as
+                Add a live Korapay secret key to run automatic checks. Until
+                then, new verifications are saved as
                 <strong>pending</strong>
                 and can be approved manually in each store's details below.
             @endif

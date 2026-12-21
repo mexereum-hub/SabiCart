@@ -2,11 +2,11 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\ActivationController;
+use App\Http\Controllers\AdController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MfaController;
 use App\Http\Controllers\OnboardingController;
-use App\Http\Controllers\AdController;
 use App\Http\Controllers\ResetController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\StorefrontController;
@@ -109,6 +109,12 @@ Route::middleware('auth')->group(function () {
                 Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
                 Route::middleware('subscribed')->group(function () {
                     Route::get('/merchant', [DashboardController::class, 'merchantHome']);
+                    Route::get('/merchant/orders', [DashboardController::class, 'merchantOrders']);
+                    Route::get('/merchant/products', [DashboardController::class, 'merchantProducts']);
+                    Route::get('/merchant/coupons', [DashboardController::class, 'merchantCoupons']);
+                    Route::get('/merchant/analytics', [DashboardController::class, 'merchantAnalytics']);
+                    Route::get('/merchant/billing', [DashboardController::class, 'merchantBilling']);
+                    Route::get('/merchant/settings', [DashboardController::class, 'merchantSettings']);
                     Route::post('/merchant/products', [DashboardController::class, 'productCreate']);
                     Route::post('/merchant/products/import', [DashboardController::class, 'productImport']);
                     Route::get('/merchant/products/template', [DashboardController::class, 'productTemplate']);

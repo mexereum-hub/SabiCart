@@ -14,7 +14,11 @@
     @endif
     @if ($errors->any())
         <div class="error" role="alert">
-            <ul>@foreach ($errors->all() as $e) <li>{{ $e }}</li> @endforeach</ul>
+            <ul>
+                @foreach ($errors->all() as $e)
+                    <li>{{ $e }}</li>
+                @endforeach
+            </ul>
         </div>
     @endif
 
@@ -22,49 +26,141 @@
         <summary>Create a new ad campaign</summary>
         <form class="form-grid stack" method="post" action="/merchant/ads">
             @csrf
-            <label>Ad title<input name="title" maxlength="120" required placeholder="e.g. Lagos Shoe Store — Winter Sale"></label>
-            <label>Ad description<textarea name="body" maxlength="500" placeholder="What shoppers will see. Keep it short and compelling."></textarea></label>
-            <label>Destination URL<input name="destination_url" type="url" required placeholder="https://wa.me/2348012345678?text=..."></label>
-            <label>Image URL (optional)<input name="image_url" type="url" placeholder="https://your-store.com/ad-image.jpg"></label>
-            <label>Prepaid fee (₦ NGN)<input name="fee_kobo" type="number" min="250000" required value="250000"><small>Minimum {{ $minFee }} for 7 days. Fee is prepaid before the ad goes live.</small></label>
-            <label>Duration (days)<input name="duration_days" type="number" min="1" max="365" value="7"></label>
-            <label>Reward % of ad fee<input name="reward_percent" type="number" min="1" max="100" value="30"><small>Shoppers who view your ad 20+ seconds and complete a purchase earn this % of your fee as shipping credit.</small></label>
+            <label
+                >Ad title<input
+                    name="title"
+                    maxlength="120"
+                    required
+                    placeholder="e.g. Lagos Shoe Store — Winter Sale"
+            /></label>
+            <label
+                >Ad description<textarea
+                    name="body"
+                    maxlength="500"
+                    placeholder="What shoppers will see. Keep it short and compelling."
+                ></textarea>
+            </label>
+            <label
+                >Destination URL<input
+                    name="destination_url"
+                    type="url"
+                    required
+                    placeholder="https://wa.me/2348012345678?text=..."
+            /></label>
+            <label
+                >Image URL (optional)<input
+                    name="image_url"
+                    type="url"
+                    placeholder="https://your-store.com/ad-image.jpg"
+            /></label>
+            <label
+                >Prepaid fee (₦ NGN)<input
+                    name="fee_kobo"
+                    type="number"
+                    min="250000"
+                    required
+                    value="250000"
+                /><small
+                    >Minimum {{ $minFee }} for 7 days. Fee is prepaid before the
+                    ad goes live.</small
+                ></label
+            >
+            <label
+                >Duration (days)<input
+                    name="duration_days"
+                    type="number"
+                    min="1"
+                    max="365"
+                    value="7"
+            /></label>
+            <label
+                >Reward % of ad fee<input
+                    name="reward_percent"
+                    type="number"
+                    min="1"
+                    max="100"
+                    value="30"
+                /><small
+                    >Shoppers who view your ad 20+ seconds and complete a
+                    purchase earn this % of your fee as shipping credit.</small
+                ></label
+            >
             <button type="submit">Create ad (draft)</button>
         </form>
     </section>
 
     <section>
-        <div class="page-head"><div><h2>Your campaigns</h2><p>Ads you have submitted. Drafts need platform approval before going live.</p></div></div>
+        <div class="page-head">
+            <div>
+                <h2>Your campaigns</h2>
+                <p>Ads you have submitted. Drafts need platform approval before going live.</p>
+            </div>
+        </div>
         @if ($ads->isEmpty())
             <p class="empty">No ad campaigns yet. Create your first campaign above.</p>
         @else
-        <div class="table-wrap"><table>
-            <thead><tr><th>Title</th><th>Fee</th><th>Status</th><th>Impressions</th><th>Clicks</th><th>Expires</th><th>Action</th></tr></thead>
-            <tbody>
-            @foreach ($ads as $ad)
-                <tr>
-                    <td><strong>{{ $ad->title }}</strong><small>{{ $ad->body ?? '—' }}</small></td>
-                    <td>{{ \App\Services\Ad::formatNaira($ad->fee_kobo) }}</td>
-                    <td><span class="badge @if($ad->status==='active') badge-success @elseif($ad->status==='draft') badge-warning @elseif($ad->status==='rejected') badge-error @else badge-muted @endif">{{ ucfirst($ad->status) }}</span></td>
-                    <td>{{ $ad->impressions }}</td>
-                    <td>{{ $ad->clicks }}</td>
-                    <td>{{ $ad->expires_at ?? '—' }}</td>
-                    <td>
-                        @if(in_array($ad->status, ['active','paused']))
-                            <form method="post" action="/merchant/ads/{{ $ad->id }}/toggle" style="display:inline">@csrf
-                                <input type="hidden" name="pause" value="{{ $ad->status==='active' ? 1 : 0 }}">
-                                <button class="quiet">{{ $ad->status==='active' ? 'Pause' : 'Resume' }}</button>
-                            </form>
-                        @elseif($ad->status==='draft')
-                            <span class="quiet">Awaiting approval</span>
-                        @else
-                            <span class="quiet">Rejected</span>
-                        @endif
-                    </td>
-                </tr>
-            @endforeach
-            </tbody>
-        </table></div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>Fee</th>
+                            <th>Status</th>
+                            <th>Impressions</th>
+                            <th>Clicks</th>
+                            <th>Expires</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($ads as $ad)
+                            <tr>
+                                <td>
+                                    <strong>{{ $ad->title }}</strong
+                                    ><small>{{ $ad->body ?? '—' }}</small>
+                                </td>
+                                <td>
+                                    {{ \App\Services\Ad::formatNaira($ad->fee_kobo) }}
+                                </td>
+                                <td>
+                                    <span
+                                        class="badge @if($ad->status==='active') badge-success @elseif($ad->status==='draft') badge-warning @elseif($ad->status==='rejected') badge-error @else badge-muted @endif"
+                                        >{{ ucfirst($ad->status) }}</span
+                                    >
+                                </td>
+                                <td>{{ $ad->impressions }}</td>
+                                <td>{{ $ad->clicks }}</td>
+                                <td>{{ $ad->expires_at ?? '—' }}</td>
+                                <td>
+                                    @if (in_array($ad->status, ['active','paused']))
+                                        <form
+                                            method="post"
+                                            action="/merchant/ads/{{ $ad->id }}/toggle"
+                                            style="display: inline"
+                                        >
+                                            @csrf
+                                            <input
+                                                type="hidden"
+                                                name="pause"
+                                                value="{{ $ad->status==='active' ? 1 : 0 }}"
+                                            />
+                                            <button class="quiet">
+                                                {{ $ad->status==='active' ? 'Pause' : 'Resume' }}
+                                            </button>
+                                        </form>
+                                    @elseif ($ad->status==='draft')
+                                        <span class="quiet"
+                                            >Awaiting approval</span
+                                        >
+                                    @else
+                                        <span class="quiet">Rejected</span>
+                                    @endif
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
         @endif
     </section>
 

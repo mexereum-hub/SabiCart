@@ -45,17 +45,18 @@
                 secure, and meet legal and accounting obligations.
             </li>
             <li>To diagnose faults and improve how the platform works.</li>
-        <li>
-            To manage orders, including automatically cancelling unpaid pending
-            orders after a set period (currently 25 hours) so stock is released
-            and shoppers are not left waiting indefinitely. You will be
-            notified by message when an order is auto-cancelled.
-        </li>
-        <li>
-            To gate dashboard access: newly created stores must complete store
-            setup (address, delivery regions, storefront colour and business or
-            identity verification) before the merchant workspace is unlocked.
-        </li>
+            <li>
+                To manage orders, including automatically cancelling unpaid
+                pending orders after a set period (currently 25 hours) so stock
+                is released and shoppers are not left waiting indefinitely. You
+                will be notified by message when an order is auto-cancelled.
+            </li>
+            <li>
+                To gate dashboard access: newly created stores must complete
+                store setup (address, delivery regions, storefront colour and
+                business or identity verification) before the merchant workspace
+                is unlocked.
+            </li>
         </ul>
 
         <h2>4. Lawful bases</h2>

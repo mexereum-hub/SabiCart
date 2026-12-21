@@ -235,7 +235,8 @@ class Commerce
     }
 
     // Delivery charge for a checkout: free over the merchant's threshold,
-    // otherwise a Sendbox quote when enabled, otherwise the flat delivery_fee.
+    // otherwise a Sendbox quote when enabled, otherwise the per-state zone fee,
+    // otherwise the flat delivery_fee.
     // Returns ['rate' => int (kobo), 'carrier' => string|null].
     private function deliveryCharge(object $s, array $state, string $phone = ''): array
     {
@@ -251,16 +252,21 @@ class Commerce
             return ['rate' => 0, 'carrier' => 'Free shipping'];
         }
 
-        if (! $s->sendbox_enabled || ! Sendbox::keyAllowed((string) ($s->sendbox_key ?? ''))) {
-            return ['rate' => $flatRate, 'carrier' => null];
+        $destination = $state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''));
+        $fallback = $this->zoneRate($s, $destination) ?? $flatRate;
+
+        // Merchants may paste their own Sendbox token; when blank the platform
+        // token from SENDBOX_SECRET_KEY is used for every store.
+        $storeKey = trim((string) ($s->sendbox_key ?? ''));
+        if (! $s->sendbox_enabled || ($storeKey === '' && ! Sendbox::configured())) {
+            return ['rate' => $fallback, 'carrier' => null];
         }
 
-        $destination = $state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''));
         $origin = Shipping::merchantState($s);
         $weight = $this->cartWeight($s, $state['cart']);
 
         if ($origin === null || $destination === null || $weight <= 0) {
-            return ['rate' => $flatRate, 'carrier' => null];
+            return ['rate' => $fallback, 'carrier' => null];
         }
 
         try {
@@ -282,7 +288,7 @@ class Commerce
                 'weight_kg' => $weight / 1000,
                 'total_value' => $this->cartSubtotal($s, $state['cart']) / 100,
                 'currency' => $s->currency,
-            ], (string) $s->sendbox_key);
+            ], $storeKey !== '' ? $storeKey : null);
 
             return ['rate' => (int) $quote['amount'], 'carrier' => $quote['carrier']];
         } catch (SendboxException $e) {
@@ -292,8 +298,36 @@ class Commerce
                 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300),
             ]);
 
-            return ['rate' => $flatRate, 'carrier' => null];
+            return ['rate' => $fallback, 'carrier' => null];
         }
+    }
+
+    // Shopper-facing delivery fee hint: flat amount, or "varies by state" when
+    // the merchant configured per-state zone fees.
+    private function deliveryHint(object $s): string
+    {
+        $zones = json_decode((string) ($s->delivery_fees ?? ''), true);
+        if (is_array($zones) && $zones !== []) {
+            return 'delivery fee varies by destination state';
+        }
+
+        return 'delivery fee '.$this->amount((int) ($s->delivery_fee ?? 0), $s->currency);
+    }
+
+    // Per-state delivery fee override (kobo) from the merchant's zone fees;
+    // null when the destination state has no override — caller falls back to
+    // the flat delivery_fee.
+    private function zoneRate(object $s, ?string $state): ?int
+    {
+        if ($state === null) {
+            return null;
+        }
+        $zones = json_decode((string) ($s->delivery_fees ?? ''), true);
+        if (! is_array($zones) || ! array_key_exists($state, $zones)) {
+            return null;
+        }
+
+        return (int) $zones[$state];
     }
 
     // Rebuild a storefront cart against live catalog rules: drop items that
@@ -415,7 +449,7 @@ class Commerce
                             $lines[] = ProductName::for($p).' ×'.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
                         }
                     }
-                    $lines[] = 'Total: '.$this->amount($this->cartSubtotal($s, $cart), $s->currency).($physical ? ' + delivery fee '.$this->amount($s->delivery_fee, $s->currency).' if delivered.' : '');
+                    $lines[] = 'Total: '.$this->amount($this->cartSubtotal($s, $cart), $s->currency).($physical ? ' + '.$this->deliveryHint($s).' if delivered.' : '');
                     if ($physical) {
                         $lines[] = 'How would you like to receive it?';
                         $this->sendButtons($s->id, $phone, implode("\n", $lines), [
@@ -563,7 +597,7 @@ class Commerce
                     unset($state['address'], $state['delivery_state']);
                     $state['step'] = $physical ? 'method' : 'email';
                     $subtotal = $this->cartSubtotal($s, $state['cart']);
-                    $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Cart: '.$this->amount($subtotal, $s->currency).' + delivery fee '.$this->amount($s->delivery_fee, $s->currency).' if delivered.' : 'Reply with your email for Paystack checkout. Cart total: '.$this->amount($subtotal, $s->currency).'.');
+                    $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Cart: '.$this->amount($subtotal, $s->currency).' + '.$this->deliveryHint($s).' if delivered.' : 'Reply with your email for Paystack checkout. Cart total: '.$this->amount($subtotal, $s->currency).'.');
                 }
             } elseif ($state['step'] === 'method') {
                 if (in_array($cmd, ['pickup', 'delivery'], true)) {

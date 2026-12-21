@@ -289,21 +289,99 @@ class DashboardController extends Controller
     public function merchantHome(Request $r)
     {
         $s = $this->merchant($r);
-        $allProducts = DB::table('products')->where('store_id', $s->id)->orderByDesc('id')->get();
-        $categories = $allProducts->whereNull('parent_id')->pluck('category')->filter()->unique()->sort()->values();
-        $activeCat = trim((string) $r->query('cat', ''));
-        $productQuery = DB::table('products')->where('store_id', $s->id)->whereNull('parent_id');
-        if ($activeCat !== '' && $categories->contains($activeCat)) {
-            $productQuery->where('category', $activeCat);
-        }
-        $products = $productQuery->orderByDesc('id')->paginate(5, ['*'], 'products_page')->withQueryString();
-        $variants = DB::table('products')->where('store_id', $s->id)->whereIn('parent_id', $products->getCollection()->pluck('id')->all())->orderByDesc('id')->get();
-        $products->setCollection($products->getCollection()->concat($variants)->values());
-        $paidTotals = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->selectRaw('count(*) as paid_count, coalesce(sum(amount),0) as gross, coalesce(sum(commission_amount),0) as commission')->first();
-        $paidTotal = (int) ($paidTotals->gross ?? 0);
-        $commissionTotal = (int) ($paidTotals->commission ?? 0);
-        $netTotal = $paidTotal - $commissionTotal;
+        $t = $this->paidTotals($s);
 
+        return view('merchant.overview', [
+            'store' => $s,
+            'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->limit(8)->get(),
+            'productTotal' => DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count(),
+            'shippingConfigured' => Shipping::configured($s),
+        ] + $t);
+    }
+
+    public function merchantOrders(Request $r)
+    {
+        $s = $this->merchant($r);
+
+        return view('merchant.orders', [
+            'store' => $s,
+            'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(20, ['*'], 'orders_page')->withQueryString(),
+            'shippingConfigured' => Shipping::configured($s),
+        ]);
+    }
+
+    public function merchantProducts(Request $r)
+    {
+        $s = $this->merchant($r);
+
+        return view('merchant.products', $this->productData($r, $s) + [
+            'store' => $s,
+            'shippingConfigured' => Shipping::configured($s),
+        ]);
+    }
+
+    public function merchantCoupons(Request $r)
+    {
+        $s = $this->merchant($r);
+
+        return view('merchant.coupons', [
+            'store' => $s,
+            'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(),
+            'shippingConfigured' => Shipping::configured($s),
+        ]);
+    }
+
+    public function merchantAnalytics(Request $r)
+    {
+        $s = $this->merchant($r);
+
+        return view('merchant.analytics', [
+            'store' => $s,
+            'analytics' => $this->analyticsData($s),
+            'shippingConfigured' => Shipping::configured($s),
+        ]);
+    }
+
+    public function merchantBilling(Request $r)
+    {
+        $s = $this->merchant($r);
+
+        return view('merchant.billing', [
+            'store' => $s,
+            'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(),
+            'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(),
+            'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(),
+            'shippingConfigured' => Shipping::configured($s),
+        ] + $this->paidTotals($s));
+    }
+
+    public function merchantSettings(Request $r)
+    {
+        $s = $this->merchant($r);
+        $settingsColor = StorefrontTheme::normalize(old('storefront_color')) ?? StorefrontTheme::color($s);
+
+        return view('merchant.settings', [
+            'store' => $s,
+            'deliveryStates' => Shipping::allowed($s),
+            'shippingConfigured' => Shipping::configured($s),
+            'statesList' => Shipping::STATES,
+            'zoneFees' => json_decode((string) ($s->delivery_fees ?? ''), true) ?: [],
+            'settingsColor' => $settingsColor,
+            'settingsPalette' => StorefrontTheme::palette($settingsColor),
+        ]);
+    }
+
+    private function paidTotals(object $s): array
+    {
+        $row = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->selectRaw('count(*) as paid_count, coalesce(sum(amount),0) as gross, coalesce(sum(commission_amount),0) as commission')->first();
+        $paidTotal = (int) ($row->gross ?? 0);
+        $commissionTotal = (int) ($row->commission ?? 0);
+
+        return ['paidCount' => (int) ($row->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $paidTotal - $commissionTotal];
+    }
+
+    private function analyticsData(object $s): array
+    {
         $daily = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd');
         $dailyMax = max(1, (int) $daily->max());
         $bars = [];
@@ -312,11 +390,40 @@ class DashboardController extends Controller
             $t = (int) ($daily[$d->toDateString()] ?? 0);
             $bars[] = ['day' => $d, 'total' => $t, 'pct' => max(2, $t / $dailyMax * 100)];
         }
-        $variantsByParent = $products->getCollection()->whereNotNull('parent_id')->groupBy('parent_id');
-        $galleryCounts = $products->getCollection()->mapWithKeys(fn ($p) => [$p->id => is_array(json_decode((string) ($p->gallery ?? ''), true)) ? count(json_decode((string) $p->gallery, true)) : 0]);
-        $settingsColor = StorefrontTheme::normalize(old('storefront_color')) ?? StorefrontTheme::color($s);
 
-        return view('merchant', ['store' => $s, 'products' => $products, 'productTotal' => $allProducts->whereNull('parent_id')->count(), 'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(), 'categories' => $categories, 'activeCat' => $activeCat, 'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->paginate(5, ['*'], 'orders_page')->withQueryString(), 'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(), 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'paidCount' => (int) ($paidTotals->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $netTotal, 'deliveryStates' => Shipping::allowed($s), 'shippingConfigured' => Shipping::configured($s), 'statesList' => Shipping::STATES, 'coupons' => DB::table('coupons')->where('store_id', $s->id)->orderByDesc('id')->get(), 'analytics' => ['daily' => $daily, 'bars' => $bars, 'top' => $this->topProducts($s->id), 'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'), 'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'), 'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'), 'unpaidOrders' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'pending')->count()], 'variantsByParent' => $variantsByParent, 'galleryCounts' => $galleryCounts, 'settingsColor' => $settingsColor, 'settingsPalette' => StorefrontTheme::palette($settingsColor)]);
+        return [
+            'daily' => $daily,
+            'bars' => $bars,
+            'top' => $this->topProducts($s->id),
+            'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'),
+            'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'),
+            'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'),
+            'unpaidOrders' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'pending')->count(),
+        ];
+    }
+
+    private function productData(Request $r, object $s): array
+    {
+        $allProducts = DB::table('products')->where('store_id', $s->id)->orderByDesc('id')->get();
+        $categories = $allProducts->whereNull('parent_id')->pluck('category')->filter()->unique()->sort()->values();
+        $activeCat = trim((string) $r->query('cat', ''));
+        $productQuery = DB::table('products')->where('store_id', $s->id)->whereNull('parent_id');
+        if ($activeCat !== '' && $categories->contains($activeCat)) {
+            $productQuery->where('category', $activeCat);
+        }
+        $products = $productQuery->orderByDesc('id')->paginate(10, ['*'], 'products_page')->withQueryString();
+        $variants = DB::table('products')->where('store_id', $s->id)->whereIn('parent_id', $products->getCollection()->pluck('id')->all())->orderByDesc('id')->get();
+        $products->setCollection($products->getCollection()->concat($variants)->values());
+
+        return [
+            'products' => $products,
+            'productTotal' => $allProducts->whereNull('parent_id')->count(),
+            'lowStock' => $allProducts->where('type', 'physical')->filter(fn ($p) => $p->stock !== null && $p->stock <= 5)->count(),
+            'categories' => $categories,
+            'activeCat' => $activeCat,
+            'variantsByParent' => $products->getCollection()->whereNotNull('parent_id')->groupBy('parent_id'),
+            'galleryCounts' => $products->getCollection()->mapWithKeys(fn ($p) => [$p->id => is_array(json_decode((string) ($p->gallery ?? ''), true)) ? count(json_decode((string) $p->gallery, true)) : 0]),
+        ];
     }
 
     private function topProducts(int $storeId): array
@@ -657,7 +764,7 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'free_shipping_over' => 'nullable|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/'], 'sendbox_enabled' => 'nullable|boolean', 'sendbox_key' => ['nullable', 'string', 'max:255'], 'ads_enabled' => 'nullable|boolean'], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'free_shipping_over' => 'nullable|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'zone_fees' => 'nullable|array', 'zone_fees.*' => 'nullable|integer|min:0|max:1000000000', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/'], 'sendbox_enabled' => 'nullable|boolean', 'sendbox_key' => ['nullable', 'string', 'max:255'], 'ads_enabled' => 'nullable|boolean'], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
         $stateRaw = trim((string) ($v['state'] ?? ''));
         $state = $stateRaw === '' ? null : Shipping::normalize($stateRaw);
         if ($stateRaw !== '' && $state === null) {
@@ -675,11 +782,21 @@ class DashboardController extends Controller
         }
         $ship = array_values(array_unique($ship));
         sort($ship);
+        $zones = [];
+        foreach ((array) ($v['zone_fees'] ?? []) as $zoneState => $zoneFee) {
+            $zoneName = Shipping::normalize((string) $zoneState);
+            if ($zoneName === null) {
+                return back()->withErrors(['zone_fees' => 'Delivery fee states must come from the state list.'])->withInput();
+            }
+            if ($zoneFee !== null && $zoneFee !== '') {
+                $zones[$zoneName] = (int) $zoneFee;
+            }
+        }
         $sendboxKey = trim((string) ($v['sendbox_key'] ?? ''));
         if ($sendboxKey !== '' && ! Sendbox::keyAllowed($sendboxKey)) {
             return back()->withErrors(['sendbox_key' => 'Enter your Sendbox access token from developers.sendbox.co. Sandbox-test it against the staging URL before enabling quotes.'])->withInput($r->except('sendbox_key'));
         }
-        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'ads_enabled' => (bool) ($v['ads_enabled'] ?? false), 'updated_at' => now()];
+        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'ads_enabled' => (bool) ($v['ads_enabled'] ?? false), 'delivery_fees' => $zones === [] ? null : json_encode($zones, JSON_THROW_ON_ERROR), 'updated_at' => now()];
         // Preserve address/colour for older clients that only post the
         // fulfilment fields above.
         if ($r->exists('address')) {
