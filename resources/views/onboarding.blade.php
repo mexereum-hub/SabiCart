@@ -6,7 +6,7 @@
             <h1>
                 {{ $onboarded ? 'Store setup & verification' : 'Finish setting up '.$store->name }}
             </h1>
-            <p>{{ $onboarded ? 'Keep your store location, delivery regions and storefront colour up to date.' : 'Add your store location, choose where you ship, pick a storefront colour and verify your business or identity before you start selling.' }}</p>
+            <p>{{ $onboarded ? 'Keep your store location, delivery regions and storefront colour up to date.' : 'Add your store location, choose where you ship, pick a storefront colour and verify your business or identity. Verification can go to manual review — your store can still go live while it is pending.' }}</p>
         </div>
         @if ($onboarded)
             <a class="button" href="/merchant">Go to dashboard</a>
@@ -142,7 +142,7 @@
                         <h2 id="verification-retry-title">
                             Business verification
                         </h2>
-                        <p>{{ $status === 'pending' ? 'Your verification is pending review. You can retry the check now or wait for the platform team.' : 'Fix the details below and retry the Korapay check.' }}</p>
+                        <p>{{ $status === 'pending' ? 'Your verification is pending manual review — this is normal when the automated check is inconclusive. You can keep selling while we review; the Verified badge appears after approval. You can also retry the check now.' : 'Fix the details below and retry the Korapay check.' }}</p>
                     </div>
                     <span class="badge">{{ $statusLabel }}</span>
                 </div>

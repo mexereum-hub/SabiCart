@@ -88,6 +88,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/events/{id}/retry', [DashboardController::class, 'retryEvent']);
         Route::post('/admin/messages/{id}/retry', [DashboardController::class, 'messageRetry']);
         Route::get('/admin/orders', [DashboardController::class, 'adminOrders']);
+        Route::get('/admin/settlements', [DashboardController::class, 'adminSettlements']);
+        Route::post('/admin/settlements', [DashboardController::class, 'settlementPayout']);
+        Route::post('/admin/settlements/adjustment', [DashboardController::class, 'settlementAdjust']);
+        Route::post('/admin/settlements/{id}/void', [DashboardController::class, 'settlementVoid']);
         Route::get('/admin/orders/export', [DashboardController::class, 'adminOrderExport']);
         Route::get('/admin/orders/{id}', [DashboardController::class, 'adminOrderShow']);
         Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
@@ -98,9 +102,6 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/orders/{id}/links', [DashboardController::class, 'orderLinksSend']);
         Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
         Route::post('/activate', [ActivationController::class, 'verify'])->middleware('throttle:5,1');
-        Route::post('/shopper/ads/opt-in', [AdController::class, 'shopperOptIn'])->middleware('throttle:10,1');
-        Route::post('/ads/click', [AdController::class, 'recordClick'])->middleware('throttle:60,1');
-        Route::post('/ads/credit-reward', [AdController::class, 'creditReward'])->middleware('throttle:20,1');
         Route::middleware('activated')->group(function () {
             Route::get('/merchant/onboarding', [OnboardingController::class, 'form'])->name('onboarding');
             Route::post('/merchant/onboarding', [OnboardingController::class, 'save'])->middleware('throttle:20,1');
@@ -111,6 +112,7 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/ads/{id}/toggle', [AdController::class, 'toggle'])->middleware('throttle:10,1');
                 Route::post('/merchant/ads/{id}/pay', [AdController::class, 'pay'])->middleware('throttle:10,1');
                 Route::get('/merchant/ads/pay/callback', [AdController::class, 'payCallback'])->name('merchant.ads.pay.callback');
+                Route::post('/merchant/ads/visibility', [AdController::class, 'visibility'])->middleware('throttle:10,1');
                 Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);

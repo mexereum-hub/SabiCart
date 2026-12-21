@@ -33,6 +33,9 @@ class Health
             'checkouts_pending' => DB::table('billing_attempts')->where('status', 'pending')->count(),
             'orders_pending' => DB::table('store_orders')->where('payment_status', 'pending')->count(),
             'orders_stale' => DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subDay())->count(),
+            'orders_unverified' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('last_verify_at')->count(),
+            'orders_oldest_unchecked' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('last_verify_at')->min('created_at'),
+            'orders_verify_errors' => DB::table('store_orders')->where('payment_status', 'pending')->where('last_verify_status', 'error')->count(),
             'subs_expiring_7d' => DB::table('subscriptions')->where('status', 'active')->where('paid_until', '>', now())->where('paid_until', '<=', now()->addDays(7))->count(),
             'stores_active' => DB::table('stores')->where('status', 'active')->count(),
             'stores_suspended' => DB::table('stores')->where('status', 'suspended')->count(),
@@ -63,6 +66,12 @@ class Health
         }
         if ($h['orders_stale']) {
             $out[] = $h['orders_stale'].' pending order(s) older than 24h — likely abandoned checkouts; cancel them to release stock.';
+        }
+        if (($h['orders_unverified'] ?? 0) && $h['orders_oldest_unchecked'] && Carbon::parse($h['orders_oldest_unchecked'])->lt(now()->subHours(2))) {
+            $out[] = $h['orders_unverified'].' pending order(s) never verified against Paystack, oldest from '.$h['orders_oldest_unchecked'].' — reconciliation may be starved or Paystack unreachable.';
+        }
+        if (($h['orders_verify_errors'] ?? 0) > 5) {
+            $out[] = $h['orders_verify_errors'].' pending order(s) hit Paystack verification errors — check API key/connectivity.';
         }
         if ($h['messages_expired_24h']) {
             $out[] = $h['messages_expired_24h'].' outbound message(s) expired in the last 24h (customer outside the messaging window).';

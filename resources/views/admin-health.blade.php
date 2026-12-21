@@ -54,7 +54,10 @@
         <div>
             <span>Pending orders</span
             ><strong>{{ $h['orders_pending'] }}</strong
-            ><small>{{ $h['orders_stale'] }} older than 24h</small>
+            ><small
+                >{{ $h['orders_stale'] }} older than 24h · {{ $h['orders_unverified'] ?? 0 }} never
+                verified{{ ($h['orders_verify_errors'] ?? 0) ? ' · '.$h['orders_verify_errors'].' verify errors' : '' }}</small
+            >
         </div>
         <div>
             <span>Subscriptions expiring ≤7d</span
@@ -73,6 +76,10 @@
                 <div>
                     <span>Oldest pending message</span
                     ><span>{{ $h['messages_oldest_pending'] ?? '—' }}</span>
+                </div>
+                <div>
+                    <span>Oldest unchecked order</span
+                    ><span>{{ $h['orders_oldest_unchecked'] ?? '—' }}</span>
                 </div>
                 <div>
                     <span>Failed webhook events</span

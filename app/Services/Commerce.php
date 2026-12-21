@@ -178,6 +178,21 @@ class Commerce
         if ($products->count() > 9) {
             $sections[count($sections) - 1]['rows'][] = ['id' => 'page:'.($page + 1), 'title' => 'More products'];
         }$this->sendList($s, $phone, $sections, 'Shop online: '.Storefront::link($s)."\nOr choose an item to add. Send CART or CHECKOUT.");
+        $this->maybeShowAd($s, $phone);
+    }
+
+    // Sponsored offer for opted-in shoppers, throttled per phone. Records the
+    // impression and stamps last_ad_at inside Ad::presentToShopper.
+    private function maybeShowAd(object $s, string $phone): void
+    {
+        $ad = Ad::presentToShopper($phone);
+        if (! $ad) {
+            return;
+        }
+        $this->sendButtons($s->id, $phone, 'Sponsored: '.$ad['title'].($ad['body'] ? "\n".$ad['body'] : ''), [
+            ['type' => 'reply', 'reply' => ['id' => 'adview:'.$ad['id'], 'title' => 'View offer']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Back to menu']],
+        ]);
     }
 
     // Free-text product search: matches name, description and category on the
@@ -583,6 +598,27 @@ class Commerce
                         $this->send($s->id, $phone, 'Coupon '.$c->code.' applied — '.Coupon::describe($c, $s).'. Send CART to review or CHECKOUT to pay.');
                     }
                 }
+            } elseif (preg_match('/^ads(?:\s+(on|off))?$/', $cmd, $m)) {
+                $arg = strtolower((string) ($m[1] ?? ''));
+                if ($arg === '') {
+                    $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->first();
+                    $on = $pref && $pref->opted_in;
+                    $bal = $pref ? (int) $pref->reward_balance_kobo : 0;
+                    $pend = $pref ? (int) $pref->reward_pending_kobo : 0;
+                    $this->send($s->id, $phone, 'Sponsored offers are '.($on ? 'ON' : 'OFF').'. Earn shipping credit by tapping "View offer" on sponsored messages — '.$this->amount($bal, $s->currency).' ready'.($pend ? ', '.$this->amount($pend, $s->currency).' pending your next paid order' : '').'. Send ADS ON or ADS OFF to change.');
+                } else {
+                    Ad::setOptIn($phone, $s->id, $arg === 'on');
+                    $this->send($s->id, $phone, $arg === 'on' ? 'Sponsored offers are ON — you may occasionally see a Sponsored message with a View offer button. Rewards become shipping credit after your next paid order. Send ADS OFF anytime.' : 'Sponsored offers are OFF. Send ADS ON to opt back in.');
+                }
+            } elseif (preg_match('/^adview:(\d{1,10})$/', $cmd, $m)) {
+                $adId = (int) $m[1];
+                $adRow = DB::table('ads')->where('id', $adId)->where('status', 'active')->first();
+                if (! $adRow) {
+                    $this->send($s->id, $phone, 'That offer is no longer available.');
+                } else {
+                    $res = Ad::recordOfferClick($adId, $phone);
+                    $this->send($s->id, $phone, 'Sponsored: '.$adRow->title.($adRow->body ? "\n".$adRow->body : '')."\n\n".$adRow->destination_url."\n\n".$res['message']);
+                }
             } elseif ($cmd === 'back') {
                 $state['step'] = 'browse';
                 $ctx = (string) ($state['list_ctx'] ?? 'menu:0');
@@ -799,6 +835,13 @@ class Commerce
                 }
             }
         }$total = max(0, $total - $discount);
+        // Ad reward balance discounts the delivery charge only. quoteReward
+        // holds the prefs lock so the quoted credit cannot be double-spent.
+        $rewardCredit = 0;
+        if ($state['method'] === 'delivery' && $charge['rate'] > 0) {
+            $rewardCredit = Ad::quoteReward($phone, $charge['rate']);
+            $total = max(0, $total - $rewardCredit);
+        }
         $minAmount = max(0, (int) config('services.paystack.min_amount', 10000));
         if ($total < $minAmount) {
             $this->send($s->id, $phone, 'Minimum order is '.$this->amount($minAmount, $s->currency).' — yours is '.$this->amount($total, $s->currency).'. Add more items or send MENU to browse.');
@@ -832,7 +875,10 @@ class Commerce
         $commission = Billing::commission($total, $commissionBps);
         $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
         $ref = 'ord'.Str::lower(Str::random(30));
-        DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
+        $orderId = DB::table('store_orders')->insertGetId(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
+        if ($rewardCredit > 0) {
+            Ad::redeemReward($phone, $orderId, $rewardCredit);
+        }
         // Full fee breakdown before payment: shopper sees items, delivery
         // (with carrier when quoted) and any coupon discount separately.
         $summary = 'Order '.$ref.' — items '.$this->amount($subtotal, $s->currency);
@@ -843,6 +889,9 @@ class Commerce
         }
         if ($discount > 0) {
             $summary .= ' − coupon '.$couponCode.' '.$this->amount($discount, $s->currency);
+        }
+        if ($rewardCredit > 0) {
+            $summary .= ' − ad reward '.$this->amount($rewardCredit, $s->currency);
         }
         $summary .= ' = total '.$this->amount($total, $s->currency).'. Preparing secure checkout.';
         $this->sendButtons($s->id, $phone, $summary, [
@@ -856,6 +905,9 @@ class Commerce
     public function paymentConfirmed(object $s, object $o): void
     {
         $this->send($s->id, $o->phone, $this->receipt($o));
+        // A completed paid session converts pending ad rewards into usable
+        // shipping credit.
+        Ad::creditRewardsForSession($o->phone);
     }
 
     // Admin resend actions — both go through the outbound queue, so the worker's

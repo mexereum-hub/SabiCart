@@ -27,6 +27,8 @@ class OrderCancel
             if ($cur->coupon_code) {
                 DB::table('coupons')->where('store_id', $cur->store_id)->where('code', $cur->coupon_code)->where('used_count', '>', 0)->decrement('used_count');
             }
+            // Return any ad-reward shipping credit to the shopper's balance.
+            Ad::releaseOrderCredit($cur);
             DB::table('audit_logs')->insert([
                 'actor_id' => $actorId,
                 'store_id' => $cur->store_id,

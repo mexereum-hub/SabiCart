@@ -55,14 +55,15 @@
             /></label>
             <label
                 >Prepaid fee (₦ NGN)<input
-                    name="fee_kobo"
+                    name="fee"
                     type="number"
-                    min="250000"
+                    min="{{ \App\Services\Ad::MIN_FEE_KOBO / 100 }}"
                     required
-                    value="250000"
+                    value="{{ \App\Services\Ad::MIN_FEE_KOBO / 100 }}"
                 /><small
-                    >Minimum {{ $minFee }} for 7 days. Charged via Paystack
-                    after you create the draft.</small
+                    >Minimum ₦{{ number_format(\App\Services\Ad::MIN_FEE_KOBO / 100) }} for
+                    7 days. Charged via Paystack after you create the
+                    draft.</small
                 ></label
             >
             <label
@@ -81,11 +82,40 @@
                     max="100"
                     value="30"
                 /><small
-                    >Shoppers who view your ad 20+ seconds and complete a
-                    purchase earn this % of your fee as shipping credit.</small
+                    >Opted-in WhatsApp shoppers who tap "View offer" earn this %
+                    of your fee — credited to their shipping balance after their
+                    next paid order, capped by the reward budget.</small
                 ></label
             >
             <button type="submit">Create ad draft</button>
+        </form>
+    </section>
+
+    <section>
+        <div class="page-head">
+            <div>
+                <h2>Dashboard placement</h2>
+                <p>Other merchants' dashboards can show one sponsored offer. You never see your own ads here.</p>
+            </div>
+        </div>
+        <form
+            method="post"
+            action="/merchant/ads/visibility"
+            class="inline-form"
+        >
+            @csrf
+            <input
+                type="hidden"
+                name="enabled"
+                value="{{ $adsEnabled ? 0 : 1 }}"
+            />
+            <p
+                class="muted"
+                style="margin: 0"
+            >Sponsored ads on my dashboard are currently <strong>{{ $adsEnabled ? 'ON' : 'OFF' }}</strong>.</p>
+            <button class="quiet" type="submit">
+                {{ $adsEnabled ? 'Turn off' : 'Turn on' }}
+            </button>
         </form>
     </section>
 

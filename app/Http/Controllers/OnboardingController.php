@@ -278,7 +278,7 @@ class OnboardingController extends Controller
             return redirect('/merchant')->with('message', 'Store setup complete. Your '.$label.' was successful.');
         }
         if ($outcome['status'] === 'pending') {
-            return redirect('/merchant')->with('message', 'Store setup saved. '.$outcome['message']);
+            return redirect('/merchant')->with('message', 'Store setup saved. '.$outcome['message'].' You can activate your store and start selling now — the Verified badge appears once the platform team finishes review. Payouts are reviewed before settlement regardless.');
         }
 
         // Failed: keep the merchant on the onboarding form to correct and retry.

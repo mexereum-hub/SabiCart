@@ -20,6 +20,16 @@
         <strong
             >{{ $store->verification_status==='pending' ? 'Verification pending review.' : 'Verification needs attention.' }}</strong
         >
+        @if ($store->verification_status==='pending')
+            Manual review is asynchronous — you can keep selling, manage
+            products and run ad campaigns while we review. The Verified badge
+            appears after approval; payouts are checked by the platform before
+            settlement either way.
+        @else
+            Fix your details and retry, or contact the platform team. You can
+            keep selling meanwhile, but the Verified badge stays off until a
+            check passes.
+        @endif
         @if ($store->verification_message) {{ $store->verification_message }} @endif
         <a href="/merchant/onboarding#verification-retry"
             >Review verification</a

@@ -64,8 +64,53 @@
                             ></span
                         >
                     </div>
+                    <div>
+                        <span>Awaiting payout</span
+                        ><span
+                            >{{ \App\Services\Money::format((int)$outstandingNet,$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>Already settled</span
+                        ><span
+                            >{{ \App\Services\Money::format((int)$settledNet,$store->currency) }}</span
+                        >
+                    </div>
                 </div>
-                <p class="muted">Only paid orders count. Unpaid, cancelled, disputed and refunded orders are excluded automatically. Commission is 3% of the order total, rounded to the nearest kobo.</p>
+                <p class="muted">Only paid orders count. Unpaid, cancelled, disputed and refunded orders are excluded automatically. Commission is 3% of the order total, rounded to the nearest kobo. Payouts are made offline by the platform and recorded below.</p>
+                @if ($payouts->isNotEmpty())
+                    <h3>Payout history</h3>
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Reference</th>
+                                    <th>Kind</th>
+                                    <th>Amount</th>
+                                    <th>Orders</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($payouts as $p)
+                                    <tr>
+                                        <td>{{ $p->settled_at }}</td>
+                                        <td>
+                                            <code>{{ $p->reference }}</code>
+                                        </td>
+                                        <td>
+                                            {{ $p->kind === 'adjustment' ? 'Adjustment' : 'Payout' }}
+                                        </td>
+                                        <td>
+                                            {{ \App\Services\Money::format((int) $p->net_kobo, $p->currency) }}
+                                        </td>
+                                        <td>{{ $p->order_count ?: '—' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
             </section>
         </div>
         @if ($billingPending)

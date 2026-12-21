@@ -40,7 +40,10 @@
             ><strong
                 class="word"
                 >{{ \App\Services\Money::format((int)$netTotal,$store->currency) }}</strong
-            ><small>Paid sales minus commission · settled offline</small>
+            ><small
+                >Paid sales minus commission · {{ \App\Services\Money::format((int)$outstandingNet,$store->currency) }} awaiting
+                payout</small
+            >
         </div>
     </div>
     <section id="storefront">
@@ -93,6 +96,32 @@
             >
         </div>
     </section>
+    @if ($ad ?? null)
+        <section id="sponsored">
+            <div class="section-head">
+                <div>
+                    <h2>Sponsored</h2>
+                    <p>Featured partner offer — manage placement under Advertising.</p>
+                </div>
+            </div>
+            <div class="sponsored-card">
+                <div>
+                    <span class="badge">Sponsored</span>
+                    <strong>{{ $ad['title'] }}</strong>
+                    @if ($ad['body'] ?? null)
+                        <p>{{ $ad['body'] }}</p>
+                    @endif
+                </div>
+                <a
+                    class="button"
+                    href="{{ $ad['destination_url'] }}"
+                    target="_blank"
+                    rel="noopener noreferrer sponsored"
+                    >View offer</a
+                >
+            </div>
+        </section>
+    @endif
     <section id="orders">
         <div class="section-head">
             <div>

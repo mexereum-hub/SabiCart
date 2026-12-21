@@ -4,16 +4,19 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Activation;
+use App\Services\Ad;
 use App\Services\Commerce;
 use App\Services\EnvFile;
 use App\Services\Health;
 use App\Services\Korapay;
 use App\Services\MalwareScanner;
+use App\Services\Money;
 use App\Services\OrderCancel;
 use App\Services\OrderCode;
 use App\Services\OrderItems;
 use App\Services\Paystack;
 use App\Services\Sendbox;
+use App\Services\Settlement;
 use App\Services\Shipping;
 use App\Services\Storefront;
 use App\Services\StorefrontTheme;
@@ -27,6 +30,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use RuntimeException;
 
 class DashboardController extends Controller
 {
@@ -94,12 +98,92 @@ class DashboardController extends Controller
         return view('admin.audit', ['audit' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')->select('audit_logs.*', 'users.name as actor')->orderByDesc('audit_logs.id')->paginate(10, ['*'], 'audit_page')]);
     }
 
+    public function adminSettlements(Request $r)
+    {
+        $this->admin($r);
+        $settlements = DB::table('settlements')
+            ->join('stores', 'stores.id', '=', 'settlements.store_id')
+            ->leftJoin('users', 'users.id', '=', 'settlements.settled_by')
+            ->select('settlements.*', 'stores.name as store_name', 'stores.currency as store_currency', 'users.name as operator')
+            ->orderByDesc('settlements.id')
+            ->paginate(15, ['*'], 'settlements_page');
+        // Flag batches containing orders refunded/disputed after payout.
+        $flags = DB::table('store_orders')->whereIn('settlement_id', $settlements->pluck('id'))
+            ->whereIn('payment_status', ['refunded', 'disputed'])
+            ->select('settlement_id', DB::raw('count(*) as n'))->groupBy('settlement_id')->pluck('n', 'settlement_id');
+        foreach ($settlements as $s) {
+            $s->post_refund_count = (int) ($flags[$s->id] ?? 0);
+        }
+
+        return view('admin.settlements', [
+            'outstanding' => Settlement::outstandingForStores(),
+            'settlements' => $settlements,
+            'stores' => DB::table('stores')->orderBy('name')->get(['id', 'name', 'currency']),
+        ]);
+    }
+
+    public function settlementPayout(Request $r)
+    {
+        $this->admin($r);
+        $v = $r->validate([
+            'store_id' => 'required|integer',
+            'external_reference' => 'required|string|max:120',
+            'note' => 'nullable|string|max:1000',
+        ]);
+        $s = DB::table('stores')->where('id', $v['store_id'])->first();
+        abort_unless($s, 404);
+        try {
+            $batch = Settlement::createPayout($s, $r->user()->id, $v['external_reference'], $v['note'] ?? null);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['settlement' => $e->getMessage()]);
+        }
+        $this->audit($r, 'settlement.payout', $s->id, $batch->reference.':'.$batch->net_kobo.' '.$batch->currency);
+
+        return back()->with('message', 'Settlement '.$batch->reference.' recorded — '.Money::format((int) $batch->net_kobo, $batch->currency).' across '.$batch->order_count.' order(s).');
+    }
+
+    public function settlementAdjust(Request $r)
+    {
+        $this->admin($r);
+        $v = $r->validate([
+            'store_id' => 'required|integer',
+            'amount' => 'required|numeric|min:-1000000000|max:1000000000',
+            'external_reference' => 'required|string|max:120',
+            'note' => 'required|string|max:1000',
+        ]);
+        $s = DB::table('stores')->where('id', $v['store_id'])->first();
+        abort_unless($s, 404);
+        $netKobo = (int) round(((float) $v['amount']) * 100);
+        try {
+            $adj = Settlement::createAdjustment($s, $r->user()->id, $netKobo, $v['external_reference'], $v['note']);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['settlement' => $e->getMessage()]);
+        }
+        $this->audit($r, 'settlement.adjustment', $s->id, $adj->reference.':'.$netKobo);
+
+        return back()->with('message', 'Adjustment '.$adj->reference.' recorded ('.Money::format($netKobo, $s->currency).').');
+    }
+
+    public function settlementVoid(Request $r, int $id)
+    {
+        $this->admin($r);
+        try {
+            Settlement::void($id, $r->user()->id);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['settlement' => $e->getMessage()]);
+        }
+        $this->audit($r, 'settlement.voided', null, (string) $id);
+
+        return back()->with('message', 'Settlement batch voided — its orders are outstanding again.');
+    }
+
     private function storesQuery()
     {
         $owners = DB::table('users')->select('store_id', DB::raw('min(id) as owner_id'))->where('role', 'merchant')->groupBy('store_id');
-        $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as gross_paid'), DB::raw('coalesce(sum(commission_amount),0) as commission_earned'), DB::raw('coalesce(sum(amount - commission_amount),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
+        $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as gross_paid'), DB::raw('coalesce(sum(commission_amount),0) as commission_earned'), DB::raw('coalesce(sum(case when settlement_id is null then amount - commission_amount else 0 end),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
+        $settled = DB::table('settlements')->select('store_id', DB::raw('coalesce(sum(net_kobo),0) as settled_net'))->where('status', 'settled')->groupBy('store_id');
 
-        return DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'))->orderByDesc('stores.id')->paginate(10, ['*'], 'stores_page');
+        return DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->leftJoinSub($settled, 'settled', 'settled.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'), DB::raw('coalesce(settled.settled_net,0) as settled_net'))->orderByDesc('stores.id')->paginate(10, ['*'], 'stores_page');
     }
 
     private function pendingCheckoutsQuery()
@@ -347,12 +431,19 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $t = $this->paidTotals($s);
+        // Sponsored slot: only when the merchant allows ads on their
+        // dashboard, never their own campaign, impression recorded.
+        $ad = $s->ads_enabled ? Ad::selectForDisplay($r->user()->id) : null;
+        if ($ad) {
+            Ad::recordImpression((int) $ad['id'], 'merchant', $r->user()->id);
+        }
 
         return view('merchant.overview', [
             'store' => $s,
             'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->limit(8)->get(),
             'productTotal' => DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count(),
             'shippingConfigured' => Shipping::configured($s),
+            'ad' => $ad,
         ] + $t);
     }
 
@@ -408,6 +499,7 @@ class DashboardController extends Controller
             'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(),
             'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(),
             'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(),
+            'payouts' => DB::table('settlements')->where('store_id', $s->id)->orderByDesc('id')->limit(10)->get(),
             'shippingConfigured' => Shipping::configured($s),
         ] + $this->paidTotals($s));
     }
@@ -434,7 +526,7 @@ class DashboardController extends Controller
         $paidTotal = (int) ($row->gross ?? 0);
         $commissionTotal = (int) ($row->commission ?? 0);
 
-        return ['paidCount' => (int) ($row->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $paidTotal - $commissionTotal];
+        return ['paidCount' => (int) ($row->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $paidTotal - $commissionTotal, 'outstandingNet' => Settlement::outstanding($s)['net'], 'settledNet' => Settlement::settledNet($s->id)];
     }
 
     private function analyticsData(object $s): array
@@ -879,7 +971,7 @@ class DashboardController extends Controller
         }
         try {
             $env->set(['KORAPAY_SECRET_KEY' => $key]);
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             return back()->withErrors(['korapay_key' => 'Could not write the .env file ('.$e->getMessage().'). The Korapay key was not saved.'])->withInput($r->except('korapay_key'));
         }
         Artisan::call('config:clear');
@@ -1045,6 +1137,8 @@ class DashboardController extends Controller
             if ($cur->coupon_code) {
                 DB::table('coupons')->where('store_id', $o->store_id)->where('code', $cur->coupon_code)->where('used_count', '>', 0)->decrement('used_count');
             }
+            // Return ad-reward shipping credit to the shopper's balance.
+            Ad::releaseOrderCredit($cur);
         });
         $this->audit($r, 'order.refunded_marked', $o->store_id, (string) $o->id);
 
@@ -1070,6 +1164,8 @@ class DashboardController extends Controller
             }DB::table('store_orders')->where('id', $cur->id)->update($update);
             $cur->payment_status = 'paid';
             (new Commerce)->queueReceipt($cur);
+            // The payment did complete — convert pending ad rewards too.
+            Ad::creditRewardsForSession($cur->phone);
         });
         $this->audit($r, 'order.late_payment_honored', $o->store_id, (string) $o->id);
 
@@ -1097,7 +1193,7 @@ class DashboardController extends Controller
             $this->audit($r, 'order.links_resent', $o->store_id, (string) $o->id);
 
             return back()->with('message', 'Fresh download links queued to '.$o->phone.' — each link is valid for 24 hours once sent.');
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             return back()->withErrors(['links' => $e->getMessage()]);
         }
     }

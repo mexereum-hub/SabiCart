@@ -142,3 +142,4 @@ h1,h2{overflow-wrap:anywhere}
  .sf-preview-btn{margin-left:48px}
  .check-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 }
+.sponsored-card{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 18px;background:#fffdf5;border:1px solid #ead9a8;border-radius:8px}.sponsored-card strong{display:block;font-size:15px;margin-top:8px}.sponsored-card p{margin-top:4px;font-size:13px;color:#6b5d3f;max-width:640px}

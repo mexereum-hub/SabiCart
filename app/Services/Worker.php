@@ -22,6 +22,8 @@ class Worker
         $cancellationBatch ??= max(1, min(100, (int) config('services.worker.cancellation_batch', 5)));
         $cancelAfterHours = max(1, (int) config('services.worker.cancel_after_hours', 25));
         $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0, 'orders_cancelled' => 0];
+        // Retire ad campaigns whose paid window has elapsed.
+        Ad::expireStale();
         foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit($webhookBatch)->get() as $event) {
             try {
                 $this->event($event);
@@ -225,35 +227,49 @@ class Worker
     public function reconcilePendingOrders(int $limit = 100, ?int $storeId = null, bool $dryRun = false): array
     {
         $key = Paystack::key(config('services.paystack.platform_key'));
-        $q = DB::table('store_orders')->where('payment_status', 'pending');
+        $q = DB::table('store_orders')->where('payment_status', 'pending')
+            // Fair ordering: never-verified orders first, then the one checked
+            // longest ago — sustained traffic can't starve older payments.
+            ->where(fn ($w) => $w->whereNull('last_verify_at')->orWhere('last_verify_at', '<', now()->subMinutes(2)))
+            ->orderBy('last_verify_at')->orderBy('id');
         if ($storeId !== null) {
             $q->where('store_id', $storeId);
-        }$orders = $q->orderByDesc('id')->limit(max(1, min(1000, $limit)))->get();
+        }$orders = $q->limit(max(1, min(1000, $limit)))->get();
         $r = ['checked' => 0, 'paid' => 0, 'pending' => 0, 'failed' => 0, 'errors' => []];
+        $stamp = function (object $order, string $status) {
+            DB::table('store_orders')->where('id', $order->id)->where('payment_status', 'pending')
+                ->update(['last_verify_at' => now(), 'last_verify_status' => $status, 'updated_at' => now()]);
+        };
         foreach ($orders as $order) {
             $r['checked']++;
             try {
                 $tx = Paystack::request($key, 'GET', '/transaction/verify/'.rawurlencode($order->reference));
                 if (($tx['status'] ?? '') !== 'success') {
                     $r['pending']++;
+                    $stamp($order, 'pending');
 
                     continue;
                 }if ($dryRun) {
                     $this->checkPayment($tx, $order->reference, $order->amount, $order->currency);
                     $r['paid']++;
+                    $stamp($order, 'paid');
 
                     continue;
                 }$this->confirmOrder($order, $tx);
                 $r['paid']++;
+                $stamp($order, 'paid');
             } catch (RequestException $e) {
                 if ($e->response->status() === 404) {
                     $r['pending']++;
+                    $stamp($order, 'uninitialized');
 
                     continue;
                 }$r['failed']++;
+                $stamp($order, 'error');
                 $r['errors'][] = $order->reference.': '.mb_substr($e->getMessage(), 0, 300);
             } catch (\Throwable $e) {
                 $r['failed']++;
+                $stamp($order, 'error');
                 $r['errors'][] = $order->reference.': '.mb_substr($e->getMessage(), 0, 300);
             }
         }

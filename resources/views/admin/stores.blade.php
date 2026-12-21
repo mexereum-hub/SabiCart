@@ -83,7 +83,7 @@
                             </td>
                             <td>
                                 {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}<small
-                                    >after commission</small
+                                    >outstanding · {{ \App\Services\Money::format((int)$s->settled_net,$s->currency) }} settled</small
                                 >
                             </td>
                             <td>
@@ -145,7 +145,9 @@
                         <span
                             >Platform earned {{ \App\Services\Money::format((int)$s->commission_earned,$s->currency) }}</span
                         ><span
-                            >Merchant net {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}</span
+                            >Outstanding {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}</span
+                        ><span
+                            >Settled {{ \App\Services\Money::format((int)$s->settled_net,$s->currency) }}</span
                         >
                     </div>
                     <small class="pc-sub">{{ $s->owner_email }}</small
@@ -304,7 +306,9 @@
                     >
                     @if ($s->billing_model==='commission' && $s->commission_agreed_at) · agreed{{ $s->commission_agreed_at }} @endif
                     · Platform earned {{ \App\Services\Money::format((int)$s->commission_earned,$s->currency) }} ·
-                    Merchant net {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }}
+                    Outstanding {{ \App\Services\Money::format((int)$s->balance_owed,$s->currency) }} ·
+                    Settled {{ \App\Services\Money::format((int)$s->settled_net,$s->currency) }} ·
+                    <a href="/admin/settlements">Manage settlements</a>
                 </p>
                 <p class="muted">Delivery coverage: {{ \App\Services\Shipping::coverageLabel($s) }}.</p>
                 <p class="muted">Store address: {{ $s->address ?: 'Not set' }} · Storefront colour: <span class="swatch" style="background:{{ \App\Services\StorefrontTheme::color($s) }}"></span>{{ \App\Services\StorefrontTheme::color($s) }} · Store setup: {{ $s->onboarded_at ? 'completed '.$s->onboarded_at : (($s->onboarding_required ?? 0) ? 'pending merchant onboarding' : 'legacy / not required') }}</p>

@@ -10,9 +10,11 @@ use RuntimeException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 // Merchant advertising platform. Merchants prepay a fee (min ₦2500/week) to
-// run ads. Ads appear on other merchants' dashboards and (shopper opt-in) in
-// WhatsApp sessions. Shoppers earn a % of the ad fee as shipping credit after
-// viewing 20+ seconds and completing a paid session.
+// run ads. Ads appear on other merchants' dashboards and, for opted-in
+// WhatsApp shoppers, as sponsored chat messages. Shoppers earn a % of the ad
+// fee as shipping credit after tapping "View offer" and completing a paid
+// order; the credit redeems automatically against delivery on their next
+// order.
 class AdController extends Controller
 {
     private function admin(Request $r): void
@@ -58,10 +60,12 @@ class AdController extends Controller
             'body' => 'nullable|string|max:500',
             'destination_url' => 'required|url|max:500',
             'image_url' => 'nullable|url|max:500',
-            'fee_kobo' => 'required|integer|min:'.Ad::MIN_FEE_KOBO,
+            'fee' => 'required|integer|min:'.(Ad::MIN_FEE_KOBO / 100),
             'duration_days' => 'nullable|integer|min:1|max:365',
             'reward_percent' => 'nullable|integer|min:1|max:100',
         ]);
+        // The form collects naira; the campaign stores kobo.
+        $v['fee_kobo'] = $v['fee'] * 100;
 
         try {
             $result = Ad::create($v, $r->user()->id);
@@ -171,54 +175,14 @@ class AdController extends Controller
         return back()->with('message', 'Ad rejected.');
     }
 
-    // Shopper opt-in / opt-out of ads.
-    public function shopperOptIn(Request $r)
+    // Merchant: choose whether sponsored ads may appear on their dashboard.
+    public function visibility(Request $r)
     {
-        $v = $r->validate([
-            'opted_in' => 'required|boolean',
-            'store_id' => 'nullable|integer',
-        ]);
+        $s = $this->merchant($r);
+        $v = $r->validate(['enabled' => 'required|boolean']);
+        Ad::setMerchantAdsEnabled($s->id, $v['enabled']);
+        $this->audit($r, 'ad.visibility', $s->id, $v['enabled'] ? 'on' : 'off');
 
-        Ad::setOptIn($r->user()->id, $v['store_id'] ?? null, $v['opted_in']);
-        $this->audit($r, 'ad.shopper_optin', null, (string) ($v['opted_in'] ? 1 : 0));
-
-        return back()->with('message', $v['opted_in'] ? 'You are now opted in to sponsored offers.' : 'You have opted out of sponsored offers.');
-    }
-
-    // Record a click on an ad. dwell_seconds measured client-side.
-    public function recordClick(Request $r)
-    {
-        $v = $r->validate([
-            'ad_id' => 'required|integer|exists:ads,id',
-            'dwell_seconds' => 'required|integer|min:0',
-        ]);
-
-        $result = Ad::recordClick($v['ad_id'], $r->user()->id, $v['dwell_seconds']);
-
-        return response()->json([
-            'qualified' => $result['qualified'],
-            'reward_kobo' => $result['reward_kobo'],
-            'message' => $result['message'],
-        ]);
-    }
-
-    // Credit pending rewards to shopper's balance after they complete a paid
-    // shopping session (order created + paid).
-    public function creditReward(Request $r)
-    {
-        $v = $r->validate([
-            'order_id' => 'required|integer|exists:store_orders,id',
-        ]);
-
-        $order = DB::table('store_orders')->where('id', $v['order_id'])->where('phone', $r->user()->phone ?? $r->user()->email)->first();
-        abort_unless($order, 403);
-        abort_unless($order->payment_status === 'paid', 403);
-
-        $credited = Ad::creditRewardsForSession($r->user()->id);
-
-        return response()->json([
-            'credited_kobo' => $credited,
-            'message' => $credited > 0 ? 'Ad rewards credited to your shipping balance.' : 'No pending ad rewards.',
-        ]);
+        return back()->with('message', $v['enabled'] ? 'Sponsored ads will now appear on your dashboard.' : 'Sponsored ads are now hidden from your dashboard.');
     }
 }

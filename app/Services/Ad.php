@@ -7,11 +7,13 @@ use Illuminate\Support\Str;
 use RuntimeException;
 
 // Merchant advertising platform. Merchants prepay a fee (min ₦2500 / week) to
-// run ads. Ads can appear on other merchants' dashboards and (opt-in only) in
-// shopper WhatsApp sessions. Shoppers who view an ad for 20+ seconds earn a
-// reward equal to a % of the ad fee, but the reward is only credited to their
-// balance after they complete a paid shopping session. Rewards can be applied
-// toward future shipping costs.
+// run ads. Ads appear on other merchants' dashboards (opt-out per store) and,
+// for WhatsApp shoppers who send ADS ON, as occasional sponsored messages in
+// the chat. Tapping "View offer" earns the shopper a % of the ad fee as a
+// pending reward; it moves to a usable shipping-credit balance when they
+// complete a paid order, and is redeemed automatically against the delivery
+// charge of their next order. Rewards return to the balance if that order is
+// cancelled or refunded before fulfillment.
 //
 // No shopper personal data is shared with the advertising merchant — only
 // aggregated impression/click metrics are exposed.
@@ -24,6 +26,8 @@ class Ad
     public const DEFAULT_REWARD_PERCENT = 30; // % of ad fee per qualifying view
 
     public const REQUIRED_DWELL_SECONDS = 20;
+
+    public const SHOPPER_AD_INTERVAL_SECONDS = 1800; // min gap between ads in a shopper's chat
 
     public static function feeAllowed(int $feeKobo): bool
     {
@@ -237,18 +241,19 @@ class Ad
     }
 
     // Record an impression. Returns true if recorded.
-    public static function recordImpression(int $adId, string $viewerType, ?int $viewerId): bool
+    public static function recordImpression(int $adId, string $viewerType, ?int $viewerId, ?string $phone = null): bool
     {
         $ad = DB::table('ads')->where('id', $adId)->where('status', 'active')->first();
         if (! $ad) {
             return false;
         }
 
-        DB::transaction(function () use ($adId, $viewerType, $viewerId) {
+        DB::transaction(function () use ($adId, $viewerType, $viewerId, $phone) {
             DB::table('ad_impressions')->insert([
                 'ad_id' => $adId,
                 'viewer_type' => $viewerType,
                 'viewer_id' => $viewerId,
+                'phone' => $phone,
                 'shown_at' => now(),
                 'created_at' => now(),
                 'updated_at' => now(),
@@ -259,33 +264,70 @@ class Ad
         return true;
     }
 
-    // Record a click. dwellSeconds measured client-side. Qualified if >= 20s.
-    public static function recordClick(int $adId, int $shopperId, int $dwellSeconds): array
+    // Pick and present an ad to an opted-in WhatsApp shopper: respects the
+    // per-phone throttle, records the impression and stamps last_ad_at.
+    // Returns the ad row or null when nothing should be shown.
+    public static function presentToShopper(string $phone): ?array
     {
-        $ad = DB::table('ads')->where('id', $adId)->first();
-        abort_unless($ad, 404);
-
-        $qualified = $dwellSeconds >= self::REQUIRED_DWELL_SECONDS;
-        $rewardKobo = 0;
-
-        if ($qualified) {
-            $rewardKobo = (int) floor((int) $ad->fee_kobo * ((int) $ad->reward_percent) / 100);
-            // Cap reward at remaining budget.
-            $remaining = (int) $ad->reward_budget_kobo - (int) $ad->reward_spent_kobo;
-            if ($remaining <= 0) {
-                $rewardKobo = 0;
-            } elseif ($rewardKobo > $remaining) {
-                $rewardKobo = $remaining;
+        $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->first();
+        if (! $pref || ! $pref->opted_in) {
+            return null;
+        }
+        if ($pref->last_ad_at && strtotime((string) $pref->last_ad_at) > time() - self::SHOPPER_AD_INTERVAL_SECONDS) {
+            return null;
+        }
+        // Shopper ads exist to fund rewards — skip campaigns whose reward
+        // budget is spent (a few retries cover unlucky weighted picks).
+        $ad = null;
+        for ($i = 0; $i < 3; $i++) {
+            $pick = self::selectForDisplay();
+            if (! $pick) {
+                return null;
+            }
+            if ((int) $pick['reward_budget_kobo'] - (int) $pick['reward_spent_kobo'] > 0) {
+                $ad = $pick;
+                break;
             }
         }
+        if (! $ad) {
+            return null;
+        }
 
-        DB::transaction(function () use ($adId, $shopperId, $dwellSeconds, $qualified, $rewardKobo) {
+        self::recordImpression((int) $ad['id'], 'shopper', null, $phone);
+        DB::table('shopper_ad_prefs')->where('phone', $phone)->update(['last_ad_at' => now(), 'updated_at' => now()]);
+
+        return $ad;
+    }
+
+    // A shopper tapped "View offer" on a sponsored message — a deliberate
+    // engagement, recorded as a qualified click. The reward is a % of the ad
+    // fee, reserved atomically against the remaining reward budget so
+    // concurrent taps cannot overspend it. Pending rewards accumulate and
+    // move to the usable balance when the shopper completes a paid order.
+    public static function recordOfferClick(int $adId, string $phone): array
+    {
+        $ad = DB::table('ads')->where('id', $adId)->where('status', 'active')->first();
+        abort_unless($ad, 404);
+
+        $rewardKobo = 0;
+        DB::transaction(function () use ($ad, $adId, $phone, &$rewardKobo) {
+            // Rewards only for opted-in shoppers — a forged adview reply must
+            // not mint credit.
+            $optedIn = (bool) DB::table('shopper_ad_prefs')->where('phone', $phone)->value('opted_in');
+            $earned = $optedIn ? (int) floor((int) $ad->fee_kobo * ((int) $ad->reward_percent) / 100) : 0;
+            $reserved = $earned > 0 && DB::table('ads')->where('id', $adId)
+                ->whereRaw('reward_spent_kobo + ? <= reward_budget_kobo', [$earned])
+                ->increment('reward_spent_kobo', $earned);
+            if ($reserved) {
+                $rewardKobo = $earned;
+            }
+
             DB::table('ad_clicks')->insert([
                 'ad_id' => $adId,
-                'shopper_id' => $shopperId,
+                'phone' => $phone,
                 'clicked_at' => now(),
-                'dwell_seconds' => $dwellSeconds,
-                'qualified' => $qualified ? 1 : 0,
+                'dwell_seconds' => self::REQUIRED_DWELL_SECONDS,
+                'qualified' => $rewardKobo > 0 ? 1 : 0,
                 'reward_kobo' => $rewardKobo,
                 'reward_credited' => 0,
                 'created_at' => now(),
@@ -293,10 +335,18 @@ class Ad
             ]);
             DB::table('ads')->where('id', $adId)->increment('clicks');
 
-            if ($qualified && $rewardKobo > 0) {
-                DB::table('shopper_ad_prefs')->updateOrInsert(
-                    ['user_id' => $shopperId],
-                    [
+            if ($rewardKobo > 0) {
+                $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->lockForUpdate()->first();
+                if ($pref) {
+                    // Accumulate onto existing pending rewards — never reset
+                    // balance, opt-in or store fields.
+                    DB::table('shopper_ad_prefs')->where('phone', $phone)->update([
+                        'reward_pending_kobo' => DB::raw('reward_pending_kobo + '.$rewardKobo),
+                        'updated_at' => now(),
+                    ]);
+                } else {
+                    DB::table('shopper_ad_prefs')->insert([
+                        'phone' => $phone,
                         'store_id' => null,
                         'opted_in' => 0,
                         'opted_at' => null,
@@ -304,32 +354,32 @@ class Ad
                         'reward_pending_kobo' => $rewardKobo,
                         'created_at' => now(),
                         'updated_at' => now(),
-                    ]
-                );
+                    ]);
+                }
             }
         });
 
         return [
-            'qualified' => $qualified,
+            'qualified' => $rewardKobo > 0,
             'reward_kobo' => $rewardKobo,
-            'message' => $qualified
-                ? 'Reward earned — it will be credited to your balance after you complete a purchase.'
-                : 'Viewed for less than 20 seconds — no reward earned.',
+            'message' => $rewardKobo > 0
+                ? 'Reward earned — it moves to your shipping balance after your next paid order.'
+                : 'Offer opened — this campaign\'s reward budget is fully spent.',
         ];
     }
 
-    // Credit pending rewards to shopper's usable balance after they complete a
-    // paid shopping session (order). Called when an order is created/paid.
-    public static function creditRewardsForSession(int $shopperId): int
+    // Move pending rewards to the usable balance once the shopper completes a
+    // paid order. Called from payment confirmation.
+    public static function creditRewardsForSession(string $phone): int
     {
-        $pref = DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->first();
+        $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->first();
         if (! $pref || (int) $pref->reward_pending_kobo <= 0) {
             return 0;
         }
 
         $pending = (int) $pref->reward_pending_kobo;
 
-        DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->update([
+        DB::table('shopper_ad_prefs')->where('phone', $phone)->update([
             'reward_pending_kobo' => 0,
             'reward_balance_kobo' => DB::raw('reward_balance_kobo + '.$pending),
             'updated_at' => now(),
@@ -338,44 +388,73 @@ class Ad
         return $pending;
     }
 
-    // Apply available reward balance toward shipping cost on an order. Returns
-    // amount applied (kobo).
-    public static function applyRewardToOrder(int $shopperId, int $orderId, int $maxKobo): int
+    // Balance quote that holds the prefs row lock until the caller's
+    // transaction ends — pair with redeemReward so the quoted amount cannot
+    // be spent by a concurrent order in between.
+    public static function quoteReward(string $phone, int $maxKobo): int
     {
-        $pref = DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->first();
-        if (! $pref || (int) $pref->reward_balance_kobo <= 0 || $maxKobo <= 0) {
+        if ($maxKobo <= 0) {
+            return 0;
+        }
+        $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->lockForUpdate()->first();
+
+        return $pref ? min((int) $pref->reward_balance_kobo, $maxKobo) : 0;
+    }
+
+    // Spend reward balance against an order's delivery charge. Runs inside the
+    // caller's transaction: locks the prefs row, re-checks the balance and
+    // records the redemption in shipping_credits.
+    public static function redeemReward(string $phone, int $orderId, int $amountKobo): int
+    {
+        if ($amountKobo <= 0) {
+            return 0;
+        }
+        $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->lockForUpdate()->first();
+        if (! $pref || (int) $pref->reward_balance_kobo < $amountKobo) {
             return 0;
         }
 
-        $apply = min((int) $pref->reward_balance_kobo, $maxKobo);
+        DB::table('shipping_credits')->insert([
+            'phone' => $phone,
+            'order_id' => $orderId,
+            'amount_kobo' => $amountKobo,
+            'redeemed_at' => now(),
+        ]);
+        DB::table('store_orders')->where('id', $orderId)->update([
+            'shipping_credit_kobo' => DB::raw('coalesce(shipping_credit_kobo, 0) + '.$amountKobo),
+            'updated_at' => now(),
+        ]);
+        DB::table('shopper_ad_prefs')->where('phone', $phone)->update([
+            'reward_balance_kobo' => DB::raw('reward_balance_kobo - '.$amountKobo),
+            'updated_at' => now(),
+        ]);
 
-        DB::transaction(function () use ($shopperId, $orderId, $apply) {
-            DB::table('shipping_credits')->insert([
-                'shopper_id' => $shopperId,
-                'order_id' => $orderId,
-                'amount_kobo' => $apply,
-                'redeemed_at' => now(),
-            ]);
-            DB::table('store_orders')->where('id', $orderId)->update([
-                'shipping_credit_kobo' => DB::raw('coalesce(shipping_credit_kobo, 0) + '.$apply),
-                'updated_at' => now(),
-            ]);
-            DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->update([
-                'reward_balance_kobo' => DB::raw('reward_balance_kobo - '.$apply),
-                'updated_at' => now(),
-            ]);
-        });
-
-        return $apply;
+        return $amountKobo;
     }
 
-    // Shopper opt-in / opt-out.
-    public static function setOptIn(int $userId, ?int $storeId, bool $optedIn): void
+    // Return an order's shipping credit to the shopper's balance — used when
+    // an unpaid order is cancelled or refunded before fulfillment.
+    public static function releaseOrderCredit(object $order): void
     {
-        DB::transaction(function () use ($userId, $storeId, $optedIn) {
-            $pref = DB::table('shopper_ad_prefs')->where('user_id', $userId)->first();
+        $credit = (int) ($order->shipping_credit_kobo ?? 0);
+        if ($credit <= 0) {
+            return;
+        }
+        DB::table('shipping_credits')->where('order_id', $order->id)->delete();
+        DB::table('store_orders')->where('id', $order->id)->update(['shipping_credit_kobo' => 0, 'updated_at' => now()]);
+        DB::table('shopper_ad_prefs')->where('phone', $order->phone)->update([
+            'reward_balance_kobo' => DB::raw('reward_balance_kobo + '.$credit),
+            'updated_at' => now(),
+        ]);
+    }
+
+    // Shopper opt-in / opt-out (WhatsApp shoppers are keyed by phone).
+    public static function setOptIn(string $phone, ?int $storeId, bool $optedIn): void
+    {
+        DB::transaction(function () use ($phone, $storeId, $optedIn) {
+            $pref = DB::table('shopper_ad_prefs')->where('phone', $phone)->first();
             if ($pref) {
-                DB::table('shopper_ad_prefs')->where('user_id', $userId)->update([
+                DB::table('shopper_ad_prefs')->where('phone', $phone)->update([
                     'opted_in' => $optedIn ? 1 : 0,
                     'opted_at' => $optedIn ? now() : $pref->opted_at,
                     'store_id' => $storeId ?? $pref->store_id,
@@ -383,7 +462,7 @@ class Ad
                 ]);
             } else {
                 DB::table('shopper_ad_prefs')->insert([
-                    'user_id' => $userId,
+                    'phone' => $phone,
                     'store_id' => $storeId,
                     'opted_in' => $optedIn ? 1 : 0,
                     'opted_at' => $optedIn ? now() : null,
@@ -394,14 +473,6 @@ class Ad
                 ]);
             }
         });
-    }
-
-    // Merchant-level: whether this merchant allows ads on their dashboard.
-    public static function merchantAdsEnabled(int $merchantId): bool
-    {
-        $s = DB::table('stores')->where('id', $merchantId)->value('ads_enabled');
-
-        return (bool) $s;
     }
 
     public static function setMerchantAdsEnabled(int $merchantId, bool $enabled): void
