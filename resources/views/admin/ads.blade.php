@@ -34,7 +34,18 @@
                         <tr>
                             <td>
                                 <strong>{{ $ad->title }}</strong
-                                ><small>{{ $ad->body ?? '—' }}</small>
+                                ><small>{{ $ad->body ?? '—' }}</small
+                                ><small
+                                    >Reward:
+                                    @if (($ad->reward_per_click_kobo ?? 0) > 0)
+                                        {{ \App\Services\Ad::formatNaira($ad->reward_per_click_kobo) }}
+                                        per view
+                                    @else
+                                        {{ $ad->reward_percent }}% of fee
+                                    @endif
+                                    · budget {{ \App\Services\Ad::formatNaira($ad->reward_budget_kobo) }} · {{ $ad->duration_days ?? 7 }}d
+                                    from approval</small
+                                >
                             </td>
                             <td>
                                 {{ $ad->merchant_name }}<br /><small

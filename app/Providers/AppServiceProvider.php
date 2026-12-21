@@ -2,10 +2,12 @@
 
 namespace App\Providers;
 
+use App\Services\Ad;
 use App\Services\EnvFile;
 use App\Services\StorefrontTheme;
 use App\Session\PhpCompatibleFileSessionHandler;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -32,6 +34,34 @@ class AppServiceProvider extends ServiceProvider
         }
     }
 
+    // The sponsored offer to show this merchant, or null. Never throws — a
+    // missing session (console, early boot) just means no card.
+    private function dashboardAd($request): ?array
+    {
+        try {
+            $u = $request->user();
+            if (! $u || ! $u->enabled || $u->role !== 'merchant' || ! $u->store_id) {
+                return null;
+            }
+            $s = DB::table('stores')->where('id', $u->store_id)->first();
+            $ad = Ad::forDashboard($s, (int) $u->id);
+            if (! $ad) {
+                return null;
+            }
+            if ($request->hasSession()) {
+                $dismissed = (array) $request->session()->get('dismissed_ads', []);
+                $ts = $dismissed[(string) $ad['id']] ?? null;
+                if ($ts && now()->getTimestamp() - (int) $ts < 86400) {
+                    return null;
+                }
+            }
+
+            return $ad;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     public function boot(): void
     {
         $this->app->make('session')->extend('file', function ($app) {
@@ -44,6 +74,19 @@ class AppServiceProvider extends ServiceProvider
             }
             $view->with('shopUrl', url('/s/'.($store->slug ?: $store->id)));
             $view->with('sfTheme', StorefrontTheme::palette($store));
+        });
+        // Sponsored card for the merchant workspace: resolved once per request
+        // (memoized on the request) and injected into every merchant.* view so
+        // the partial can render on any page. Honors the store's ads_enabled
+        // setting, excludes the merchant's own campaigns, and respects the
+        // 24-hour per-ad dismissal kept in the session.
+        View::composer('merchant.*', function ($view) {
+            $req = $this->app->make('request');
+            if (! $req->attributes->get('sponsored_ad_resolved')) {
+                $req->attributes->set('sponsored_ad_resolved', true);
+                $req->attributes->set('sponsored_ad', $this->dashboardAd($req));
+            }
+            $view->with('sponsoredAd', $req->attributes->get('sponsored_ad'));
         });
         if ($this->app->runningInConsole()) {
             return;

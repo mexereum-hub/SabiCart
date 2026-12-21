@@ -122,6 +122,9 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/ads/{id}/pay', [AdController::class, 'pay'])->middleware('throttle:10,1');
                 Route::get('/merchant/ads/pay/callback', [AdController::class, 'payCallback'])->name('merchant.ads.pay.callback');
                 Route::post('/merchant/ads/visibility', [AdController::class, 'visibility'])->middleware('throttle:10,1');
+                Route::get('/merchant/ads/{id}/click', [AdController::class, 'click'])->middleware('throttle:60,1');
+                Route::post('/merchant/ads/impression', [AdController::class, 'impression'])->middleware('throttle:60,1');
+                Route::post('/merchant/ads/{id}/dismiss', [AdController::class, 'dismiss'])->middleware('throttle:30,1');
                 Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);

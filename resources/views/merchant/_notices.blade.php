@@ -36,3 +36,4 @@
         >
     </div>
 @endif
+@include ('merchant._sponsored')

@@ -6,7 +6,18 @@
             <h1>{{ $store->name }}</h1>
             <p>Products, orders, and fulfillment in one workspace.</p>
         </div>
+    </div>
+    <div class="quick-actions">
         <a class="button" href="/merchant/products">+ Add product</a>
+        <a class="quiet" href="/merchant/orders">View orders</a>
+        <button
+            class="quiet"
+            type="button"
+            data-copy="{{ \App\Services\Storefront::link($store) }}"
+        >
+            Share storefront
+        </button>
+        <a class="quiet" href="/merchant/ads">Create ad</a>
     </div>
     @include ('merchant._notices')
     @if (\App\Services\SetupProgress::incomplete($steps))
@@ -99,29 +110,87 @@
             >
         </div>
     </section>
-    @if ($ad ?? null)
-        <section id="sponsored">
+    @php $attentionTotal = $attention['awaiting_payment'] + $attention['awaiting_fulfillment'] + $attention['checkout_failed'] + $attention['payment_issues']; @endphp
+    @if ($attentionTotal > 0)
+        <section id="attention">
             <div class="section-head">
                 <div>
-                    <h2>Sponsored</h2>
-                    <p>Featured partner offer — manage placement under Advertising.</p>
+                    <h2>Needs attention</h2>
+                    <p>Orders waiting on you or on the customer.</p>
                 </div>
+                <a href="/merchant/orders">View all orders</a>
             </div>
-            <div class="sponsored-card">
+            <div class="attention-grid">
+                @if ($attention['awaiting_payment'])
+                    <a class="attention-item" href="/merchant/orders">
+                        <strong>{{ $attention['awaiting_payment'] }}</strong>
+                        <span>Awaiting payment</span>
+                        <small>Customer hasn't completed checkout</small>
+                    </a>
+                @endif
+                @if ($attention['awaiting_fulfillment'])
+                    <a class="attention-item" href="/merchant/orders">
+                        <strong
+                            >{{ $attention['awaiting_fulfillment'] }}</strong
+                        >
+                        <span>Ready to fulfil</span>
+                        <small>Paid orders not yet packed</small>
+                    </a>
+                @endif
+                @if ($attention['checkout_failed'])
+                    <a class="attention-item" href="/merchant/orders">
+                        <strong>{{ $attention['checkout_failed'] }}</strong>
+                        <span>Checkout failing</span>
+                        <small>Paystack couldn't start after 5 tries</small>
+                    </a>
+                @endif
+                @if ($attention['payment_issues'])
+                    <a class="attention-item" href="/merchant/orders">
+                        <strong>{{ $attention['payment_issues'] }}</strong>
+                        <span>Payment issues</span>
+                        <small>Disputed or awaiting refund decision</small>
+                    </a>
+                @endif
+            </div>
+        </section>
+    @endif
+    @if (($adsSummary->live_count ?? 0) > 0)
+        <section id="ads-summary">
+            <div class="section-head">
                 <div>
-                    <span class="badge">Sponsored</span>
-                    <strong>{{ $ad['title'] }}</strong>
-                    @if ($ad['body'] ?? null)
-                        <p>{{ $ad['body'] }}</p>
-                    @endif
+                    <h2>Advertising</h2>
+                    <p>Your campaigns at a glance.</p>
                 </div>
-                <a
-                    class="button"
-                    href="{{ $ad['destination_url'] }}"
-                    target="_blank"
-                    rel="noopener noreferrer sponsored"
-                    >View offer</a
-                >
+                <a href="/merchant/ads">Manage campaigns</a>
+            </div>
+            <div class="stats stats-ads">
+                <div>
+                    <span>Active campaigns</span
+                    ><strong>{{ (int) $adsSummary->active_count }}</strong
+                    ><small
+                        >{{ (int) $adsSummary->live_count }} in pipeline
+                        (drafts, active, paused)</small
+                    >
+                </div>
+                <div>
+                    <span>Impressions</span
+                    ><strong
+                        >{{ number_format((int) $adsSummary->impressions) }}</strong
+                    >
+                </div>
+                <div>
+                    <span>Clicks</span
+                    ><strong
+                        >{{ number_format((int) $adsSummary->clicks) }}</strong
+                    >
+                </div>
+                <div>
+                    <span>Reward budget left</span
+                    ><strong
+                        class="word"
+                        >{{ \App\Services\Ad::formatNaira((int) $adsSummary->reward_left_kobo) }}</strong
+                    ><small>Across active campaigns</small>
+                </div>
             </div>
         </section>
     @endif

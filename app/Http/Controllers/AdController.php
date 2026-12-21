@@ -62,10 +62,20 @@ class AdController extends Controller
             'image_url' => 'nullable|url|max:500',
             'fee' => 'required|integer|min:'.(Ad::MIN_FEE_KOBO / 100),
             'duration_days' => 'nullable|integer|min:1|max:365',
-            'reward_percent' => 'nullable|integer|min:1|max:100',
+            'reward_per_click' => 'nullable|integer|min:0|max:1000000',
+            'reward_budget' => 'nullable|integer|min:0|max:100000000',
         ]);
         // The form collects naira; the campaign stores kobo.
         $v['fee_kobo'] = $v['fee'] * 100;
+        // Fixed NGN reward per qualified tap; blank keeps the legacy
+        // percent-of-fee rule for backwards compatibility.
+        if (($v['reward_per_click'] ?? null) !== null) {
+            $v['reward_per_click_kobo'] = (int) $v['reward_per_click'] * 100;
+        }
+        if (($v['reward_budget'] ?? null) !== null && (int) $v['reward_budget'] > 0) {
+            $v['reward_budget_kobo'] = (int) $v['reward_budget'] * 100;
+        }
+        unset($v['reward_per_click'], $v['reward_budget']);
 
         try {
             $result = Ad::create($v, $r->user()->id);
@@ -173,6 +183,43 @@ class AdController extends Controller
         $this->audit($r, 'ad.rejected', null, (string) $id.':'.($v['reason'] ?? ''));
 
         return back()->with('message', 'Ad rejected.');
+    }
+
+    // Merchant: record a dashboard click and send the viewer to the offer.
+    // The click row is written before the redirect so stats stay accurate
+    // even when the destination is slow or blocks the request.
+    public function click(Request $r, int $id)
+    {
+        $this->merchant($r);
+        $ad = DB::table('ads')->where('id', $id)->where('status', 'active')->first();
+        abort_unless($ad, 404);
+        Ad::recordDashboardClick($id, (int) $r->user()->id);
+
+        return redirect()->away($ad->destination_url);
+    }
+
+    // Merchant: view-based impression beacon — fired by the card's
+    // IntersectionObserver once it is actually scrolled into view.
+    public function impression(Request $r)
+    {
+        $s = $this->merchant($r);
+        // Only merchants who actually allow ads on their dashboard can beacon.
+        abort_unless($s->ads_enabled ?? false, 403);
+        $v = $r->validate(['ad_id' => 'required|integer|min:1']);
+        Ad::recordImpression((int) $v['ad_id'], 'merchant', (int) $r->user()->id);
+
+        return response()->noContent();
+    }
+
+    // Merchant: hide the sponsored card for this ad for 24 hours.
+    public function dismiss(Request $r, int $id)
+    {
+        $this->merchant($r);
+        $dismissed = (array) $r->session()->get('dismissed_ads', []);
+        $dismissed[(string) $id] = now()->getTimestamp();
+        $r->session()->put('dismissed_ads', $dismissed);
+
+        return back();
     }
 
     // Merchant: choose whether sponsored ads may appear on their dashboard.

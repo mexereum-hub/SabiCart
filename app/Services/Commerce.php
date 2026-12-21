@@ -773,7 +773,9 @@ class Commerce
                     $on = $pref && $pref->opted_in;
                     $bal = $pref ? (int) $pref->reward_balance_kobo : 0;
                     $pend = $pref ? (int) $pref->reward_pending_kobo : 0;
-                    $this->send($s->id, $phone, 'Sponsored offers are '.($on ? 'ON' : 'OFF').'. Earn shipping credit by tapping "View offer" on sponsored messages — '.$this->amount($bal, $s->currency).' ready'.($pend ? ', '.$this->amount($pend, $s->currency).' pending your next paid order' : '').'. Send ADS ON or ADS OFF to change.');
+                    // Balances are NGN platform credit regardless of this
+                    // store's display currency.
+                    $this->send($s->id, $phone, 'Sponsored offers are '.($on ? 'ON' : 'OFF').'. Earn shipping credit by tapping "View offer" on sponsored messages — '.Money::format($bal, 'NGN').' ready'.($pend ? ', '.Money::format($pend, 'NGN').' pending your next paid order' : '').'. Send ADS ON or ADS OFF to change.');
                 } else {
                     Ad::setOptIn($phone, $s->id, $arg === 'on');
                     $this->send($s->id, $phone, $arg === 'on' ? 'Sponsored offers are ON — you may occasionally see a Sponsored message with a View offer button. Rewards become shipping credit after your next paid order. Send ADS OFF anytime.' : 'Sponsored offers are OFF. Send ADS ON to opt back in.');
@@ -1045,7 +1047,9 @@ class Commerce
         $discount = $coupon['discount'] ?? 0;
         $total = max(0, $subtotal + $charge['rate'] - $discount);
         $reward = 0;
-        if (($state['method'] ?? null) === 'delivery' && $charge['rate'] > 0) {
+        // Rewards are platform credit denominated in NGN — they only apply to
+        // delivery charges at NGN-currency stores.
+        if (($state['method'] ?? null) === 'delivery' && $charge['rate'] > 0 && ($s->currency ?? 'NGN') === 'NGN') {
             $reward = Ad::quoteReward($phone, $charge['rate']);
             $total = max(0, $total - $reward);
         }
@@ -1226,7 +1230,9 @@ class Commerce
         // Ad reward balance discounts the delivery charge only. quoteReward
         // holds the prefs lock so the quoted credit cannot be double-spent.
         $rewardCredit = 0;
-        if ($state['method'] === 'delivery' && $charge['rate'] > 0) {
+        // Rewards are NGN-denominated platform credit — only NGN stores can
+        // redeem them against a delivery charge.
+        if ($state['method'] === 'delivery' && $charge['rate'] > 0 && ($s->currency ?? 'NGN') === 'NGN') {
             $rewardCredit = Ad::quoteReward($phone, $charge['rate']);
             $total = max(0, $total - $rewardCredit);
         }

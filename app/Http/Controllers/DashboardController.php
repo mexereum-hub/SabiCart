@@ -644,20 +644,35 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $t = $this->paidTotals($s);
-        // Sponsored slot: only when the merchant allows ads on their
-        // dashboard, never their own campaign, impression recorded.
-        $ad = $s->ads_enabled ? Ad::selectForDisplay($r->user()->id) : null;
-        if ($ad) {
-            Ad::recordImpression((int) $ad['id'], 'merchant', $r->user()->id);
-        }
+        // Sponsored card is resolved once per request by the merchant.* view
+        // composer (view-based impressions are beaconed from the card itself).
+
+        // Orders needing the merchant's attention, grouped by what's blocking.
+        $base = fn () => DB::table('store_orders')->where('store_id', $s->id);
+        $attention = [
+            'awaiting_payment' => (clone $base())->where('payment_status', 'pending')->count(),
+            'awaiting_fulfillment' => (clone $base())->where('payment_status', 'paid')->where('fulfillment_status', 'new')->count(),
+            'checkout_failed' => (clone $base())->where('payment_status', 'pending')->where('checkout_attempts', '>=', 5)->count(),
+            'payment_issues' => (clone $base())->whereIn('payment_status', ['disputed', 'refund_due'])->count(),
+        ];
+
+        // Advertising rollup for the overview card.
+        $ads = DB::table('ads')->where('merchant_id', $r->user()->id);
+        $adsSummary = (clone $ads)->selectRaw(
+            "SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active_count, ".
+            "SUM(CASE WHEN status IN ('draft','active','paused') THEN 1 ELSE 0 END) AS live_count, ".
+            'COALESCE(SUM(impressions),0) AS impressions, COALESCE(SUM(clicks),0) AS clicks, '.
+            'COALESCE(SUM(CASE WHEN status=\'active\' THEN reward_budget_kobo - reward_spent_kobo ELSE 0 END),0) AS reward_left_kobo'
+        )->first();
 
         return view('merchant.overview', [
             'store' => $s,
             'orders' => DB::table('store_orders')->where('store_id', $s->id)->orderByDesc('id')->limit(8)->get(),
             'productTotal' => DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count(),
             'shippingConfigured' => Shipping::configured($s),
-            'ad' => $ad,
             'steps' => SetupProgress::steps($r->user(), $s),
+            'attention' => $attention,
+            'adsSummary' => $adsSummary,
         ] + $t);
     }
 

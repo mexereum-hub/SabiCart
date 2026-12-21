@@ -9,11 +9,13 @@ use RuntimeException;
 // Merchant advertising platform. Merchants prepay a fee (min ₦2500 / week) to
 // run ads. Ads appear on other merchants' dashboards (opt-out per store) and,
 // for WhatsApp shoppers who send ADS ON, as occasional sponsored messages in
-// the chat. Tapping "View offer" earns the shopper a % of the ad fee as a
-// pending reward; it moves to a usable shipping-credit balance when they
-// complete a paid order, and is redeemed automatically against the delivery
-// charge of their next order. Rewards return to the balance if that order is
-// cancelled or refunded before fulfillment.
+// the chat. Tapping "View offer" earns the shopper the campaign's fixed NGN
+// reward (or a legacy % of the ad fee) as a pending reward; it moves to a
+// usable shipping-credit balance when they complete a paid order, and is
+// redeemed automatically against the delivery charge of their next NGN-store
+// order. Rewards return to the balance if that order is cancelled or
+// refunded before fulfillment. Campaign duration starts at admin approval,
+// not at draft creation.
 //
 // No shopper personal data is shared with the advertising merchant — only
 // aggregated impression/click metrics are exposed.
@@ -45,17 +47,26 @@ class Ad
         }
 
         $durationDays = (int) ($data['duration_days'] ?? self::DEFAULT_DURATION_DAYS);
-        $startsAt = $data['starts_at'] ?? now();
-        $expiresAt = $data['expires_at'] ?? now()->addDays($durationDays);
+        // The run window is NOT scheduled here — payment and admin review can
+        // take days. moderate('approve') stamps starts_at/expires_at so the
+        // purchased days are the days the ad is actually live.
 
-        $rewardPercent = (int) ($data['reward_percent'] ?? self::DEFAULT_REWARD_PERCENT);
-        if ($rewardPercent < 1 || $rewardPercent > 100) {
+        // Reward per qualifying "View offer" tap, in kobo. New campaigns use a
+        // fixed amount; null falls back to the legacy percent-of-fee rule.
+        $perClick = isset($data['reward_per_click_kobo']) ? max(0, (int) $data['reward_per_click_kobo']) : null;
+        $rewardPercent = $perClick !== null ? 0 : (int) ($data['reward_percent'] ?? self::DEFAULT_REWARD_PERCENT);
+        if ($perClick === null && ($rewardPercent < 1 || $rewardPercent > 100)) {
             throw new RuntimeException('Reward percent must be between 1 and 100.');
         }
 
-        $rewardBudget = (int) floor($feeKobo * $rewardPercent / 100);
+        // Reward budget: explicit cap wins, otherwise the whole fee funds
+        // rewards for fixed-per-click campaigns (legacy percent campaigns keep
+        // the fee×percent budget they were sold with).
+        $rewardBudget = isset($data['reward_budget_kobo'])
+            ? max(0, (int) $data['reward_budget_kobo'])
+            : ($perClick !== null ? $feeKobo : (int) floor($feeKobo * $rewardPercent / 100));
 
-        return DB::transaction(function () use ($data, $merchantId, $feeKobo, $startsAt, $expiresAt, $rewardPercent, $rewardBudget) {
+        return DB::transaction(function () use ($data, $merchantId, $feeKobo, $durationDays, $rewardPercent, $perClick, $rewardBudget) {
             $id = DB::table('ads')->insertGetId([
                 'merchant_id' => $merchantId,
                 'title' => trim((string) $data['title']),
@@ -67,8 +78,10 @@ class Ad
                 'reward_budget_kobo' => $rewardBudget,
                 'reward_spent_kobo' => 0,
                 'reward_percent' => $rewardPercent,
-                'starts_at' => $startsAt,
-                'expires_at' => $expiresAt,
+                'reward_per_click_kobo' => $perClick,
+                'starts_at' => null,
+                'expires_at' => null,
+                'duration_days' => $durationDays,
                 'status' => 'draft',
                 'impressions' => 0,
                 'clicks' => 0,
@@ -82,7 +95,7 @@ class Ad
                 'payment_status' => 'unpaid',
                 'fee_kobo' => $feeKobo,
                 'reward_budget_kobo' => $rewardBudget,
-                'expires_at' => $expiresAt,
+                'duration_days' => $durationDays,
             ];
         });
     }
@@ -158,7 +171,13 @@ class Ad
             if ($ad->payment_status !== 'paid') {
                 throw new RuntimeException('This campaign\'s prepaid fee has not been verified yet.');
             }
-            DB::table('ads')->where('id', $adId)->update([
+            // The purchased run window starts NOW — at approval — so days spent
+            // in payment/review never eat into the campaign. Re-approving an
+            // ad that already has dates (edge case) keeps its original window.
+            $schedule = $ad->starts_at === null
+                ? ['starts_at' => now(), 'expires_at' => now()->addDays(max(1, (int) ($ad->duration_days ?? self::DEFAULT_DURATION_DAYS)))]
+                : [];
+            DB::table('ads')->where('id', $adId)->update($schedule + [
                 'status' => 'active',
                 'rejection_reason' => null,
                 'updated_at' => now(),
@@ -172,6 +191,22 @@ class Ad
         } else {
             throw new RuntimeException('Unknown moderation action.');
         }
+    }
+
+    // Single merchant-facing state for a campaign, collapsing payment_status
+    // and status into the one thing the merchant needs to know next.
+    // Returns [label, css-suffix].
+    public static function stateBadge(object $ad): array
+    {
+        return match (true) {
+            $ad->status === 'rejected' => ['Rejected', 'error'],
+            $ad->status === 'expired' => ['Expired', 'muted'],
+            $ad->status === 'paused' => ['Paused', 'warning'],
+            $ad->status === 'active' => ['Active', 'success'],
+            $ad->payment_status === 'pending' => ['Payment processing', 'warning'],
+            $ad->payment_status === 'paid' => ['Awaiting approval', 'warning'],
+            default => ['Awaiting payment', 'muted'],
+        };
     }
 
     // Pause / resume own campaign (merchant).
@@ -203,7 +238,7 @@ class Ad
     {
         $query = DB::table('ads')
             ->where('status', 'active')
-            ->where('starts_at', '<=', now())
+            ->where(fn ($q) => $q->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where(function ($q) {
                 $q->where('expires_at', '>', now())->orWhereNull('expires_at');
             });
@@ -299,32 +334,53 @@ class Ad
         return $ad;
     }
 
+    // Reward per qualifying "View offer" tap: the campaign's fixed per-click
+    // amount when set, otherwise the legacy percent-of-fee calculation.
+    public static function rewardFor(object $ad): int
+    {
+        $perClick = (int) ($ad->reward_per_click_kobo ?? 0);
+        if ($perClick > 0) {
+            return $perClick;
+        }
+
+        return (int) floor((int) $ad->fee_kobo * ((int) ($ad->reward_percent ?? 0)) / 100);
+    }
+
     // A shopper tapped "View offer" on a sponsored message — a deliberate
-    // engagement, recorded as a qualified click. The reward is a % of the ad
-    // fee, reserved atomically against the remaining reward budget so
-    // concurrent taps cannot overspend it. Pending rewards accumulate and
-    // move to the usable balance when the shopper completes a paid order.
+    // engagement, recorded as a qualified click. The reward is the campaign's
+    // per-click amount (or legacy % of fee), capped by the remaining reward
+    // budget so concurrent taps cannot overspend it. Pending rewards
+    // accumulate and move to the usable balance when the shopper completes a
+    // paid order.
     public static function recordOfferClick(int $adId, string $phone): array
     {
         $ad = DB::table('ads')->where('id', $adId)->where('status', 'active')->first();
         abort_unless($ad, 404);
 
         $rewardKobo = 0;
-        DB::transaction(function () use ($ad, $adId, $phone, &$rewardKobo) {
+        DB::transaction(function () use ($adId, $phone, &$rewardKobo) {
             // Rewards only for opted-in shoppers — a forged adview reply must
             // not mint credit.
             $optedIn = (bool) DB::table('shopper_ad_prefs')->where('phone', $phone)->value('opted_in');
-            $earned = $optedIn ? (int) floor((int) $ad->fee_kobo * ((int) $ad->reward_percent) / 100) : 0;
-            $reserved = $earned > 0 && DB::table('ads')->where('id', $adId)
-                ->whereRaw('reward_spent_kobo + ? <= reward_budget_kobo', [$earned])
-                ->increment('reward_spent_kobo', $earned);
-            if ($reserved) {
+            if (! $optedIn) {
+                $earned = 0;
+            } else {
+                // Lock the campaign row and cap the reward at what is actually
+                // left — a fixed per-click amount larger than the remaining
+                // budget pays out the remainder instead of failing outright.
+                $fresh = DB::table('ads')->where('id', $adId)->lockForUpdate()->first();
+                $remaining = max(0, (int) $fresh->reward_budget_kobo - (int) $fresh->reward_spent_kobo);
+                $earned = min(self::rewardFor($fresh), $remaining);
+            }
+            if ($earned > 0) {
+                DB::table('ads')->where('id', $adId)->increment('reward_spent_kobo', $earned);
                 $rewardKobo = $earned;
             }
 
             DB::table('ad_clicks')->insert([
                 'ad_id' => $adId,
                 'phone' => $phone,
+                'source' => 'whatsapp',
                 'clicked_at' => now(),
                 'dwell_seconds' => self::REQUIRED_DWELL_SECONDS,
                 'qualified' => $rewardKobo > 0 ? 1 : 0,
@@ -366,6 +422,45 @@ class Ad
                 ? 'Reward earned — it moves to your shipping balance after your next paid order.'
                 : 'Offer opened — this campaign\'s reward budget is fully spent.',
         ];
+    }
+
+    // Sponsored card for a merchant dashboard: honours the store's ads_enabled
+    // visibility setting and never shows the merchant their own campaign.
+    public static function forDashboard(?object $store, int $userId): ?array
+    {
+        if (! $store || ! ($store->ads_enabled ?? false)) {
+            return null;
+        }
+
+        return self::selectForDisplay($userId);
+    }
+
+    // A merchant tapped "View offer" on the dashboard card — a click on the
+    // dashboard surface, recorded separately from WhatsApp offer taps (no
+    // phone, no reward qualification).
+    public static function recordDashboardClick(int $adId, int $userId): bool
+    {
+        $ad = DB::table('ads')->where('id', $adId)->where('status', 'active')->first();
+        if (! $ad) {
+            return false;
+        }
+        DB::transaction(function () use ($adId) {
+            DB::table('ad_clicks')->insert([
+                'ad_id' => $adId,
+                'phone' => null,
+                'source' => 'dashboard',
+                'clicked_at' => now(),
+                'dwell_seconds' => 0,
+                'qualified' => 0,
+                'reward_kobo' => 0,
+                'reward_credited' => 0,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('ads')->where('id', $adId)->increment('clicks');
+        });
+
+        return true;
     }
 
     // Move pending rewards to the usable balance once the shopper completes a
