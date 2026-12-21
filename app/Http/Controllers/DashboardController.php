@@ -657,7 +657,7 @@ class DashboardController extends Controller
     {
         $s = $this->merchant($r);
         $r->merge(['whatsapp_number' => Storefront::digits((string) $r->input('whatsapp_number')) ?: null]);
-        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'free_shipping_over' => 'nullable|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/'], 'sendbox_enabled' => 'nullable|boolean', 'sendbox_key' => ['nullable', 'string', 'max:255']], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
+        $v = $r->validate(['pickup_instructions' => 'nullable|string|max:500', 'delivery_fee' => 'required|integer|min:0|max:1000000000', 'free_shipping_over' => 'nullable|integer|min:0|max:1000000000', 'whatsapp_template' => 'nullable|string|max:80|regex:/^[a-z0-9_]+$/', 'whatsapp_number' => 'nullable|digits_between:6,20', 'state' => 'nullable|string|max:60', 'ship_states' => 'nullable|array', 'ship_states.*' => 'string|max:60', 'address' => 'nullable|string|max:500', 'storefront_color' => ['nullable', 'string', 'regex:/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/'], 'sendbox_enabled' => 'nullable|boolean', 'sendbox_key' => ['nullable', 'string', 'max:255'], 'ads_enabled' => 'nullable|boolean'], ['storefront_color.regex' => 'Choose a valid storefront colour (for example #0f5a43).']);
         $stateRaw = trim((string) ($v['state'] ?? ''));
         $state = $stateRaw === '' ? null : Shipping::normalize($stateRaw);
         if ($stateRaw !== '' && $state === null) {
@@ -679,7 +679,7 @@ class DashboardController extends Controller
         if ($sendboxKey !== '' && ! Sendbox::keyAllowed($sendboxKey)) {
             return back()->withErrors(['sendbox_key' => 'Enter your Sendbox access token from developers.sendbox.co. Sandbox-test it against the staging URL before enabling quotes.'])->withInput($r->except('sendbox_key'));
         }
-        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'updated_at' => now()];
+        $upd = ['pickup_instructions' => $v['pickup_instructions'] ?? null, 'delivery_fee' => $v['delivery_fee'], 'free_shipping_over' => ($v['free_shipping_over'] ?? 0) > 0 ? (int) $v['free_shipping_over'] : null, 'whatsapp_template' => $v['whatsapp_template'] ?? null, 'whatsapp_number' => $v['whatsapp_number'] ?? null, 'state' => $state, 'ship_states' => $state !== null ? json_encode($ship, JSON_THROW_ON_ERROR) : null, 'sendbox_enabled' => (bool) ($v['sendbox_enabled'] ?? false), 'ads_enabled' => (bool) ($v['ads_enabled'] ?? false), 'updated_at' => now()];
         // Preserve address/colour for older clients that only post the
         // fulfilment fields above.
         if ($r->exists('address')) {

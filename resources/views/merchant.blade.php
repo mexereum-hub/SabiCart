@@ -1376,6 +1376,16 @@
                     saving.</small
                 ></label
             ><label
+                class="check"
+                ><input
+                    type="checkbox"
+                    name="ads_enabled"
+                    value="1"
+                    @checked (old('ads_enabled', $store->ads_enabled))
+                />
+                Enable ads on my dashboard</label
+            >
+            ><label
                 >Your state<select name="state">
                     <option value="">Not set — deliver to every state</option>
                     @foreach ($statesList as $st)

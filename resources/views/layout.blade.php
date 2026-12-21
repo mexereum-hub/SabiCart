@@ -57,14 +57,16 @@
                     ><a href="/merchant#storefront">Storefront</a
                     ><a href="/merchant/onboarding">Store setup</a
                     ><a href="/merchant#settings">Fulfillment</a
-                    ><a href="/merchant#billing">Billing &amp; earnings</a>
+                    ><a href="/merchant#billing">Billing &amp; earnings</a
+                    ><a href="/merchant/ads">Ads</a>
                 @else
                     <a href="/admin#stores">Stores</a
                     ><a href="/admin#plans">Plans</a
                     ><a href="/admin#verification-settings"
                         >Verification (Korapay)</a
                     ><a href="/admin/health">System health</a
-                    ><a href="/admin#audit">Audit trail</a>
+                    ><a href="/admin#audit">Audit trail</a
+                    ><a href="/admin/ads">Ads</a>
                 @endif
                 <div class="side-note">
                     Live environment<br /><span

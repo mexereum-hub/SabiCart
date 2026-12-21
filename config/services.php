@@ -16,6 +16,16 @@ return [
         'secret_key' => env('SENDBOX_SECRET_KEY'),
         'base_url' => env('SENDBOX_BASE_URL', 'https://live.sendbox.co/shipping'),
     ],
+    // Merchant advertising platform. Merchants prepay a fee (min ₦2500/week)
+    // to run ads on other merchants' dashboards and (shopper opt-in) in
+    // WhatsApp sessions. Shoppers earn a % of the ad fee as shipping credit
+    // after viewing 20+ seconds and completing a paid session.
+    'ads' => [
+        'min_fee_kobo' => (int) env('ADS_MIN_FEE_KOBO', 250000),
+        'default_duration_days' => (int) env('ADS_DEFAULT_DURATION_DAYS', 7),
+        'default_reward_percent' => (int) env('ADS_DEFAULT_REWARD_PERCENT', 30),
+        'required_dwell_seconds' => (int) env('ADS_REQUIRED_DWELL_SECONDS', 20),
+    ],
 
     /*
     |--------------------------------------------------------------------------

@@ -6,6 +6,7 @@ use App\Http\Controllers\BillingController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MfaController;
 use App\Http\Controllers\OnboardingController;
+use App\Http\Controllers\AdController;
 use App\Http\Controllers\ResetController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\StorefrontController;
@@ -71,6 +72,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/stores/{id}/subscription/comp', [DashboardController::class, 'subscriptionComp']);
         Route::post('/admin/stores/{id}/verification/approve', [DashboardController::class, 'storeApproveVerification']);
         Route::post('/admin/settings/korapay', [DashboardController::class, 'saveKorapay']);
+        Route::get('/admin/ads', [AdController::class, 'adminIndex']);
+        Route::post('/admin/ads/{id}/approve', [AdController::class, 'approve']);
+        Route::post('/admin/ads/{id}/reject', [AdController::class, 'reject']);
         Route::post('/admin/billing/{id}/verify', [DashboardController::class, 'billingVerify']);
         Route::post('/admin/billing/{id}/fail', [DashboardController::class, 'billingFail']);
         Route::post('/admin/plans', [DashboardController::class, 'planCreate']);
@@ -88,11 +92,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/orders/{id}/links', [DashboardController::class, 'orderLinksSend']);
         Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
         Route::post('/activate', [ActivationController::class, 'verify'])->middleware('throttle:5,1');
+        Route::post('/shopper/ads/opt-in', [AdController::class, 'shopperOptIn'])->middleware('throttle:10,1');
+        Route::post('/ads/click', [AdController::class, 'recordClick'])->middleware('throttle:60,1');
+        Route::post('/ads/credit-reward', [AdController::class, 'creditReward'])->middleware('throttle:20,1');
         Route::middleware('activated')->group(function () {
             Route::get('/merchant/onboarding', [OnboardingController::class, 'form'])->name('onboarding');
             Route::post('/merchant/onboarding', [OnboardingController::class, 'save'])->middleware('throttle:20,1');
             Route::post('/merchant/onboarding/verification', [OnboardingController::class, 'retry'])->middleware('throttle:10,1');
             Route::middleware('onboarded')->group(function () {
+                Route::get('/merchant/ads', [AdController::class, 'index'])->name('merchant.ads');
+                Route::post('/merchant/ads', [AdController::class, 'create'])->middleware('throttle:10,1');
+                Route::post('/merchant/ads/{id}/toggle', [AdController::class, 'toggle'])->middleware('throttle:10,1');
                 Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
