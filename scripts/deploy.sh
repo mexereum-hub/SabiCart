@@ -124,15 +124,26 @@ else
   log "WARNING: vendor/autoload.php is missing and Composer is unavailable; upload vendor/ manually"
 fi
 
+# --- Storage directories and permissions -------------------------------------
+# Missing storage/framework subdirectories or wrong permissions cause 500s on
+# session write, view compile, and cache operations. Create them explicitly.
+log "ensuring storage directories exist"
+mkdir -p storage/framework/sessions storage/framework/views storage/framework/cache storage/framework/testing storage/logs bootstrap/cache
+chmod -R 755 storage bootstrap/cache 2>/dev/null \
+  || log "WARNING: could not set storage permissions — fix manually (chmod 755 storage bootstrap/cache)"
+
 # --- Migrations, caches and storage link -------------------------------------
 if [ -f vendor/autoload.php ]; then
   log "running database migrations"
   "$PHP_BIN" artisan migrate --force \
     || die "migrations failed; fix the database, then re-run this script"
 
+  # Stale compiled views/routes/config after a deploy are a common cause of
+  # 500 errors. Clear them explicitly and treat failure as actionable.
   log "clearing compiled caches"
-  "$PHP_BIN" artisan optimize:clear >/dev/null 2>&1 \
-    || log "WARNING: optimize:clear reported an error (non-fatal)"
+  if ! "$PHP_BIN" artisan optimize:clear >/dev/null 2>&1; then
+    log "WARNING: optimize:clear failed — stale caches may cause 500 errors; run 'php artisan optimize:clear' manually"
+  fi
 
   if [ ! -e public/storage ]; then
     log "creating public storage link"

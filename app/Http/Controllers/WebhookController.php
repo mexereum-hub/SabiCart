@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\RunStoreWorker;
 use App\Services\OrderItems;
 use App\Services\Paystack;
 use App\Services\StoreContact;
@@ -19,6 +20,7 @@ class WebhookController extends Controller
         $data = json_decode($raw, true);
         abort_unless(is_array($data), 400);
         DB::table('webhook_events')->insertOrIgnore(['store_id' => $store, 'kind' => $kind, 'dedupe' => hash('sha256', $kind.':'.$store.':'.$raw), 'payload' => $raw, 'created_at' => now(), 'updated_at' => now()]);
+        RunStoreWorker::dispatchIfConfigured();
 
         return response('ok');
     }

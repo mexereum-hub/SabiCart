@@ -4,6 +4,7 @@ use App\Services\Health;
 use App\Services\Paystack;
 use App\Services\RenewalReminder;
 use App\Services\Worker;
+use App\Jobs\RunStoreWorker;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -13,6 +14,18 @@ use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Storage;
 
 Artisan::command('store:work', function () {
+    try {
+        if (RunStoreWorker::dispatchIfConfigured()) {
+            $this->info('Worker queue dispatch requested.');
+
+            return 0;
+        }
+    } catch (RuntimeException $e) {
+        $this->error($e->getMessage());
+
+        return 1;
+    }
+
     $lock = Cache::lock('store-work', 180);
     if (! $lock->get()) {
         $this->warn('Worker already running.');

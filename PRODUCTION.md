@@ -157,6 +157,14 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] Confirm jobs do not overlap and monitor the admin **failed webhooks** list.
 - [ ] Know the worker's per-run limits (2 webhook events, 2 checkout inits, 4 outbound messages)
       and watch for backlog on shared hosting.
+- [ ] Optional async mode: set `WORKER_QUEUE_ENABLED=true`, keep
+      `QUEUE_CONNECTION=database`, then add a second every-minute cron job to drain the worker
+      queue (replace the PHP binary and app path):
+      `* * * * * /usr/local/bin/php /home/CPANEL_USER/path/to/saas-php/artisan queue:work database --queue=store-worker --stop-when-empty --timeout=150 --tries=1 >> /dev/null 2>&1`
+      The scheduler queues one unique worker job per tick, and valid webhooks wake it immediately.
+      Keep `DB_QUEUE_RETRY_AFTER` greater than the worker timeout (default 180 seconds). If queue
+      processing is unavailable, queued work will wait; switch `WORKER_QUEUE_ENABLED` off to
+      return to the existing synchronous scheduler behavior.
 - [ ] If a buyer pays but an order stays `pending` (missed/rejected Paystack webhook), recover it
       with `php artisan store:reconcile-orders` — it re-verifies pending store orders against
       Paystack using the same checks as the webhook and marks genuinely-paid ones `paid` and
