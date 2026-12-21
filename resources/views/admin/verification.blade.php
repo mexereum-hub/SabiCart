@@ -90,9 +90,10 @@
                             @if ($vs->verification_checked_at) · checked{{ $vs->verification_checked_at }} @endif
                         </p>
                         @if ($vs->verification_message)
-                            <p class="muted" style="
-                                    margin: 4px 0 0;
-                                ">{{ $vs->verification_message }}</p>
+                            <p
+                                class="muted"
+                                style="margin: 4px 0 0"
+                            >{{ $vs->verification_message }}</p>
                         @endif
                     </div>
                     <div style="display: flex; gap: 8px; align-items: center">

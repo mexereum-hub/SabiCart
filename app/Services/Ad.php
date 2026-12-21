@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -19,8 +18,11 @@ use RuntimeException;
 class Ad
 {
     public const MIN_FEE_KOBO = 250000; // ₦2500.00
+
     public const DEFAULT_DURATION_DAYS = 7;
+
     public const DEFAULT_REWARD_PERCENT = 30; // % of ad fee per qualifying view
+
     public const REQUIRED_DWELL_SECONDS = 20;
 
     public static function feeAllowed(int $feeKobo): bool
@@ -28,8 +30,9 @@ class Ad
         return $feeKobo >= self::MIN_FEE_KOBO;
     }
 
-    // Create a draft ad campaign. Fee is prepaid; the ad goes live only after
-    // admin approval.
+    // Create a draft ad campaign. The fee is prepaid via Paystack (or a
+    // recorded manual receipt); the ad goes live only after payment is
+    // verified and an admin approves it.
     public static function create(array $data, int $merchantId): array
     {
         $feeKobo = (int) ($data['fee_kobo'] ?? 0);
@@ -56,6 +59,7 @@ class Ad
                 'destination_url' => trim((string) $data['destination_url']),
                 'image_url' => trim((string) ($data['image_url'] ?? '')),
                 'fee_kobo' => $feeKobo,
+                'payment_status' => 'unpaid',
                 'reward_budget_kobo' => $rewardBudget,
                 'reward_spent_kobo' => 0,
                 'reward_percent' => $rewardPercent,
@@ -71,6 +75,7 @@ class Ad
             return [
                 'id' => $id,
                 'status' => 'draft',
+                'payment_status' => 'unpaid',
                 'fee_kobo' => $feeKobo,
                 'reward_budget_kobo' => $rewardBudget,
                 'expires_at' => $expiresAt,
@@ -78,13 +83,77 @@ class Ad
         });
     }
 
-    // Admin approval / rejection.
+    // Initialize a Paystack checkout for the campaign fee. Returns the hosted
+    // checkout URL. Safe to call again for an abandoned checkout — a pending
+    // payment with a stored checkout_url is resumed instead of re-referenced.
+    public static function pay(int $adId, int $merchantId, string $email): string
+    {
+        $ad = DB::table('ads')->where('id', $adId)->where('merchant_id', $merchantId)->first();
+        abort_unless($ad, 404);
+        abort_unless($ad->status === 'draft' && $ad->payment_status !== 'paid', 403);
+
+        if ($ad->payment_status === 'pending' && $ad->checkout_url) {
+            return $ad->checkout_url;
+        }
+
+        $key = Paystack::key(config('services.paystack.platform_key'));
+        $ref = 'ad'.Str::lower(Str::random(32));
+        DB::table('ads')->where('id', $adId)->update([
+            'payment_reference' => $ref,
+            'payment_status' => 'pending',
+            'checkout_url' => null,
+            'updated_at' => now(),
+        ]);
+
+        try {
+            $response = Paystack::request($key, 'POST', '/transaction/initialize', [
+                'email' => $email,
+                'amount' => (int) $ad->fee_kobo,
+                'currency' => 'NGN',
+                'reference' => $ref,
+                'callback_url' => route('merchant.ads.pay.callback'),
+            ]);
+            $url = Paystack::checkoutUrl($response, $ref);
+            DB::table('ads')->where('id', $adId)->update(['checkout_url' => $url, 'updated_at' => now()]);
+
+            return $url;
+        } catch (\Throwable $e) {
+            DB::table('ads')->where('id', $adId)->where('payment_reference', $ref)->update([
+                'payment_status' => 'unpaid',
+                'payment_reference' => null,
+                'updated_at' => now(),
+            ]);
+            throw $e;
+        }
+    }
+
+    // Record a manually verified payment (bank transfer, cash, etc). The
+    // receipt reference is stored on the campaign and in the audit log.
+    public static function markPaidManual(int $adId, string $receipt): void
+    {
+        $ad = DB::table('ads')->where('id', $adId)->first();
+        abort_unless($ad, 404);
+        abort_unless($ad->status === 'draft' && $ad->payment_status !== 'paid', 403);
+
+        DB::table('ads')->where('id', $adId)->update([
+            'payment_status' => 'paid',
+            'payment_reference' => 'manual:'.Str::limit(trim($receipt), 55, ''),
+            'paid_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    // Admin approval / rejection. Approval requires the prepaid fee to be
+    // verified (Paystack or a recorded manual receipt) first.
     public static function moderate(int $adId, string $action, ?string $reason = null): void
     {
         $ad = DB::table('ads')->where('id', $adId)->first();
         abort_unless($ad, 404);
 
         if ($action === 'approve') {
+            if ($ad->payment_status !== 'paid') {
+                throw new RuntimeException('This campaign\'s prepaid fee has not been verified yet.');
+            }
             DB::table('ads')->where('id', $adId)->update([
                 'status' => 'active',
                 'rejection_reason' => null,
@@ -175,7 +244,7 @@ class Ad
             return false;
         }
 
-        DB::transaction(function () use ($ad, $adId, $viewerType, $viewerId) {
+        DB::transaction(function () use ($adId, $viewerType, $viewerId) {
             DB::table('ad_impressions')->insert([
                 'ad_id' => $adId,
                 'viewer_type' => $viewerType,
@@ -262,7 +331,7 @@ class Ad
 
         DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->update([
             'reward_pending_kobo' => 0,
-            'reward_balance_kobo' => DB::raw('reward_balance_kobo + ' . $pending),
+            'reward_balance_kobo' => DB::raw('reward_balance_kobo + '.$pending),
             'updated_at' => now(),
         ]);
 
@@ -288,11 +357,11 @@ class Ad
                 'redeemed_at' => now(),
             ]);
             DB::table('store_orders')->where('id', $orderId)->update([
-                'shipping_credit_kobo' => DB::raw('coalesce(shipping_credit_kobo, 0) + ' . $apply),
+                'shipping_credit_kobo' => DB::raw('coalesce(shipping_credit_kobo, 0) + '.$apply),
                 'updated_at' => now(),
             ]);
             DB::table('shopper_ad_prefs')->where('user_id', $shopperId)->update([
-                'reward_balance_kobo' => DB::raw('reward_balance_kobo - ' . $apply),
+                'reward_balance_kobo' => DB::raw('reward_balance_kobo - '.$apply),
                 'updated_at' => now(),
             ]);
         });
@@ -331,6 +400,7 @@ class Ad
     public static function merchantAdsEnabled(int $merchantId): bool
     {
         $s = DB::table('stores')->where('id', $merchantId)->value('ads_enabled');
+
         return (bool) $s;
     }
 
@@ -346,6 +416,7 @@ class Ad
     public static function formatNaira(int $kobo): string
     {
         $naira = $kobo / 100;
-        return '₦' . number_format($naira, 2);
+
+        return '₦'.number_format($naira, 2);
     }
 }

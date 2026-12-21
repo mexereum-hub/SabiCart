@@ -32,6 +32,8 @@
             <p>Payment: <span class="badge">{{ $order->payment_status }}</span> · Fulfillment: <span class="badge">{{ $order->fulfillment_status }}</span></p>
             @if ($order->payment_status === 'cancelled')
                 <p class="muted">This order was cancelled before payment completed. If you think this is a mistake, message the store on WhatsApp.</p>
+            @elseif ($order->payment_status === 'refund_due')
+                <p class="muted">Your payment was received after this order was cancelled. The store will contact you to arrange a refund or fulfillment.</p>
             @elseif ($order->payment_status !== 'paid')
                 <p class="muted">We have not confirmed payment for this order yet. If you just paid, allow a moment and check again, or message the store on WhatsApp.</p>
             @endif

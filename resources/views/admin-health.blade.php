@@ -80,11 +80,7 @@
                 </div>
                 <div>
                     <span>Failed WhatsApp messages</span
-                    ><span
-                        ><a href="/admin"
-                            >Review &amp; requeue</a
-                        ></span
-                    >
+                    ><span><a href="/admin">Review &amp; requeue</a></span>
                 </div>
                 <div>
                     <span>Pending subscription checkouts</span

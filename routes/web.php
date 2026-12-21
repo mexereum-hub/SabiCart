@@ -79,6 +79,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/admin/ads', [AdController::class, 'adminIndex']);
         Route::post('/admin/ads/{id}/approve', [AdController::class, 'approve']);
         Route::post('/admin/ads/{id}/reject', [AdController::class, 'reject']);
+        Route::post('/admin/ads/{id}/mark-paid', [AdController::class, 'markPaid']);
         Route::post('/admin/billing/{id}/verify', [DashboardController::class, 'billingVerify']);
         Route::post('/admin/billing/{id}/fail', [DashboardController::class, 'billingFail']);
         Route::post('/admin/plans', [DashboardController::class, 'planCreate']);
@@ -92,6 +93,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
         Route::post('/admin/orders/{id}/cancel', [DashboardController::class, 'orderCancel']);
         Route::post('/admin/orders/{id}/refund', [DashboardController::class, 'orderRefund']);
+        Route::post('/admin/orders/{id}/honor', [DashboardController::class, 'orderHonorLatePayment']);
         Route::post('/admin/orders/{id}/receipt', [DashboardController::class, 'orderReceiptSend']);
         Route::post('/admin/orders/{id}/links', [DashboardController::class, 'orderLinksSend']);
         Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
@@ -107,6 +109,8 @@ Route::middleware('auth')->group(function () {
                 Route::get('/merchant/ads', [AdController::class, 'index'])->name('merchant.ads');
                 Route::post('/merchant/ads', [AdController::class, 'create'])->middleware('throttle:10,1');
                 Route::post('/merchant/ads/{id}/toggle', [AdController::class, 'toggle'])->middleware('throttle:10,1');
+                Route::post('/merchant/ads/{id}/pay', [AdController::class, 'pay'])->middleware('throttle:10,1');
+                Route::get('/merchant/ads/pay/callback', [AdController::class, 'payCallback'])->name('merchant.ads.pay.callback');
                 Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);

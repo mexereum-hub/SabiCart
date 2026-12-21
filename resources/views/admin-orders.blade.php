@@ -40,6 +40,12 @@
                     >
                         Cancelled
                     </option>
+                    <option
+                        value="refund_due"
+                        @selected ($payment==='refund_due')
+                    >
+                        Late payment
+                    </option>
                 </select></label
             ><label
                 >Fulfillment<select name="fulfillment">

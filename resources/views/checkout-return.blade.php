@@ -8,6 +8,13 @@
                 Order {{ $order->reference }} is paid. Your receipt is being
                 sent to you on WhatsApp.
             </div>
+        @elseif ($refundDue ?? false)
+            <h1>Payment received — order was cancelled</h1>
+            <div class="notice" role="status">
+                Your payment for order {{ $order->reference }} was verified, but
+                the order had already been cancelled. {{ $store->name }} will
+                contact you to arrange a refund or fulfillment.
+            </div>
         @else
             <h1>Confirming your payment</h1>
             <div class="error" role="alert">

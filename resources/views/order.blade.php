@@ -135,7 +135,27 @@
                         </button>
                     </form>
                 @endif
-                @if (in_array($o->payment_status,['paid','disputed'],true))
+                @if ($o->payment_status==='refund_due')
+                    <p class="muted">
+                        <strong>Late payment received.</strong> The customer
+                        paid after this order was cancelled. Decide: honor the
+                        order (back to paid, merchant fulfills) or mark it
+                        refunded.
+                    </p>
+                    <form
+                        method="post"
+                        action="/admin/orders/{{ $o->id }}/honor"
+                        class="stack"
+                        style="margin-top: 10px"
+                        onsubmit="return confirm('Honor the late payment on {{ $o->reference }}? The order becomes paid and a receipt is queued. Stock released at cancellation is not re-reserved — confirm availability first.')"
+                    >
+                        @csrf
+                        <button class="quiet" type="submit">
+                            Honor payment &amp; fulfill
+                        </button>
+                    </form>
+                @endif
+                @if (in_array($o->payment_status,['paid','disputed','refund_due'],true))
                     <form
                         method="post"
                         action="/admin/orders/{{ $o->id }}/refund"
@@ -243,7 +263,11 @@
                     <p class="muted">Proof photo on file — the customer sees it on the tracking page.</p>
                 @endif
             @else
-                <p class="muted">Fulfillment is locked until payment is verified.</p>
+                @if ($o->payment_status==='refund_due')
+                    <p class="muted">Payment was received after this order was cancelled. The platform will arrange a refund or contact you about fulfillment.</p>
+                @else
+                    <p class="muted">Fulfillment is locked until payment is verified.</p>
+                @endif
                 @if ($o->payment_status==='pending')
                     <form
                         method="post"

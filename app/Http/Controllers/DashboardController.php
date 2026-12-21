@@ -710,12 +710,12 @@ class DashboardController extends Controller
         $cents = (int) round(((float) $v['price']) * 100);
         if ($cents < 1) {
             return back()->withErrors(['price' => 'Enter a price above zero.'])->withInput();
-        }$removingFile = $p->type === 'digital' && $r->boolean('remove_file');
+        }$removingFile = $p->type === 'digital' && $r->boolean('remove_file') && ! $r->hasFile('file');
         if ($p->type === 'physical' && ! isset($v['stock'])) {
             return back()->withErrors(['stock' => 'Enter physical stock.']);
-        }if ($p->type === 'digital' && $v['active'] && ! $r->hasFile('file') && (! $p->file_path || $removingFile)) {
+        }if ($p->type === 'digital' && $v['active'] && ! $r->hasFile('file') && ! $removingFile && ! $p->file_path) {
             return back()->withErrors(['active' => 'A visible digital product needs a file on record. Upload one or hide the product first.']);
-        }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'weight' => $p->type === 'physical' ? ($v['weight'] ?? null) : null, 'active' => $v['active'], 'updated_at' => now()];
+        }$upd = ['name' => $v['name'], 'price' => $cents, 'stock' => $p->type === 'physical' ? $v['stock'] : null, 'weight' => $p->type === 'physical' ? ($v['weight'] ?? null) : null, 'active' => $removingFile ? 0 : $v['active'], 'updated_at' => now()];
         if ($r->has('description')) {
             $upd['description'] = $v['description'] ?? null;
         }if ($r->has('category')) {
@@ -738,13 +738,9 @@ class DashboardController extends Controller
                 Storage::disk('local')->delete($path);
 
                 return back()->withErrors(['file' => $scan['status'] === 'infected' ? 'Upload rejected by malware scanning: '.$scan['detail'].'.' : 'File upload is unavailable: malware scanning is required but no scanner is configured. Contact the platform administrator.'])->withInput();
-            }if ($p->file_path) {
-                Storage::disk('local')->delete($p->file_path);
             }$upd['file_path'] = $path;
         } elseif ($removingFile) {
-            if ($p->file_path) {
-                Storage::disk('local')->delete($p->file_path);
-            }$upd['file_path'] = null;
+            $upd['file_path'] = null;
         }DB::table('products')->where('store_id', $s->id)->where('id', $id)->update($upd);
         $this->audit($r, 'product.updated', $s->id, (string) $id);
 
@@ -947,7 +943,7 @@ class DashboardController extends Controller
         }$payment = (string) $r->query('payment', '');
         if ($r->query('stale')) {
             $q->where('store_orders.payment_status', 'pending')->where('store_orders.created_at', '<', now()->subDay());
-        }if (in_array($payment, ['pending', 'paid', 'disputed', 'refunded', 'cancelled'], true)) {
+        }if (in_array($payment, ['pending', 'paid', 'disputed', 'refunded', 'cancelled', 'refund_due'], true)) {
             $q->where('store_orders.payment_status', $payment);
         }$fulfillment = (string) $r->query('fulfillment', '');
         if (in_array($fulfillment, ['new', 'packing', 'ready', 'dispatched', 'fulfilled'], true)) {
@@ -1039,11 +1035,11 @@ class DashboardController extends Controller
         $this->admin($r);
         $o = DB::table('store_orders')->where('id', $id)->first();
         abort_unless($o, 404);
-        if (! in_array($o->payment_status, ['paid', 'disputed'], true)) {
-            return back()->withErrors(['order' => 'Only paid or disputed orders can be marked refunded.']);
+        if (! in_array($o->payment_status, ['paid', 'disputed', 'refund_due'], true)) {
+            return back()->withErrors(['order' => 'Only paid, disputed or late-paid orders can be marked refunded.']);
         }DB::transaction(function () use ($o) {
             $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
-            if (! $cur || ! in_array($cur->payment_status, ['paid', 'disputed'], true)) {
+            if (! $cur || ! in_array($cur->payment_status, ['paid', 'disputed', 'refund_due'], true)) {
                 return;
             }DB::table('store_orders')->where('id', $o->id)->update(['payment_status' => 'refunded', 'updated_at' => now()]);
             if ($cur->coupon_code) {
@@ -1053,6 +1049,31 @@ class DashboardController extends Controller
         $this->audit($r, 'order.refunded_marked', $o->store_id, (string) $o->id);
 
         return back()->with('message', 'Order '.$o->reference.' marked refunded — downloads and WhatsApp updates are locked, and coupon usage was released. Issue the actual refund in Paystack; physical stock is not restocked automatically.');
+    }
+
+    // Honor a late payment: the charge verified after the order was cancelled
+    // (refund_due). Restores it to paid so the merchant can fulfill; stock and
+    // coupon usage released at cancellation are not automatically re-reserved.
+    public function orderHonorLatePayment(Request $r, int $id)
+    {
+        $this->admin($r);
+        $o = DB::table('store_orders')->where('id', $id)->first();
+        abort_unless($o && $o->payment_status === 'refund_due', 404);
+        DB::transaction(function () use ($o) {
+            $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
+            if (! $cur || $cur->payment_status !== 'refund_due') {
+                return;
+            }$update = ['payment_status' => 'paid', 'updated_at' => now()];
+            if (empty($cur->fulfillment_code)) {
+                $cur->fulfillment_code = OrderCode::issue($cur);
+                $update['fulfillment_code'] = $cur->fulfillment_code;
+            }DB::table('store_orders')->where('id', $cur->id)->update($update);
+            $cur->payment_status = 'paid';
+            (new Commerce)->queueReceipt($cur);
+        });
+        $this->audit($r, 'order.late_payment_honored', $o->store_id, (string) $o->id);
+
+        return back()->with('message', 'Late payment honored — order '.$o->reference.' is paid again and a receipt was queued. Confirm stock manually: items released at cancellation are not re-reserved.');
     }
 
     public function orderReceiptSend(Request $r, int $id)

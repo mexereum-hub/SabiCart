@@ -176,6 +176,6 @@ class WebhookController extends Controller
         $text = 'Hello, I have paid for order '.$order->reference.'. Please track my order.';
         $wa = $number !== '' ? 'https://wa.me/'.$number.'?text='.rawurlencode($text) : null;
 
-        return view('checkout-return', ['order' => $order, 'store' => $store, 'paid' => $order->payment_status === 'paid', 'wa' => $wa]);
+        return view('checkout-return', ['order' => $order, 'store' => $store, 'paid' => $order->payment_status === 'paid', 'refundDue' => $order->payment_status === 'refund_due', 'wa' => $wa]);
     }
 }

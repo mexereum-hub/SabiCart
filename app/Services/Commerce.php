@@ -786,15 +786,16 @@ class Commerce
         $total = $subtotal + $charge['rate'];
         $discount = 0;
         $couponCode = null;
+        $couponId = null;
         if (! empty($state['coupon'])) {
             $c = Coupon::find($s, $state['coupon']);
-            if ($c && ! Coupon::usable($c)) {
+            if ($c && Coupon::usable($c) !== null) {
                 $c = null;
             }if ($c) {
                 $discount = Coupon::discountFor($c, Coupon::eligibleSubtotal($c, $items, $s->id));
                 if ($discount > 0) {
                     $couponCode = $c->code;
-                    DB::table('coupons')->where('id', $c->id)->increment('used_count');
+                    $couponId = $c->id;
                 }
             }
         }$total = max(0, $total - $discount);
@@ -804,6 +805,22 @@ class Commerce
             $state['step'] = 'browse';
 
             return;
+        }// Claim the coupon only now that the order will be created — earlier
+        // exits must not consume a use. The conditional increment re-checks
+        // active/expiry/limit atomically so concurrent orders cannot both take
+        // the last remaining use.
+        if ($couponId !== null) {
+            $claimed = DB::table('coupons')->where('id', $couponId)
+                ->where('active', 1)
+                ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+                ->where(fn ($q) => $q->whereNull('max_uses')->orWhereColumn('used_count', '<', 'max_uses'))
+                ->increment('used_count');
+            if (! $claimed) {
+                // The last use was taken concurrently — proceed at full price.
+                $discount = 0;
+                $couponCode = null;
+                $total = $subtotal + $charge['rate'];
+            }
         }foreach ($items as $p) {
             if ($p['type'] === 'physical') {
                 DB::table('products')->where('store_id', $s->id)->where('id', $p['id'])->decrement('stock', $p['quantity']);

@@ -4,7 +4,7 @@
         <div>
             <div class="eyebrow">PLATFORM</div>
             <h1>Ad Moderation</h1>
-            <p>Review and approve or reject merchant ad campaigns before they go live.</p>
+            <p>Campaigns go live only after the prepaid fee is verified (Paystack or a recorded manual receipt) and the ad is approved.</p>
         </div>
     </div>
 
@@ -22,6 +22,7 @@
                         <th>Ad</th>
                         <th>Merchant</th>
                         <th>Fee</th>
+                        <th>Payment</th>
                         <th>Status</th>
                         <th>Impressions</th>
                         <th>Clicks</th>
@@ -44,6 +45,24 @@
                                 {{ \App\Services\Ad::formatNaira($ad->fee_kobo) }}
                             </td>
                             <td>
+                                @if ($ad->payment_status === 'paid')
+                                    <span class="badge badge-success"
+                                        >Paid</span
+                                    >
+                                    <small
+                                        >{{ $ad->payment_reference ?? '' }}</small
+                                    >
+                                @elseif ($ad->payment_status === 'pending')
+                                    <span class="badge badge-warning"
+                                        >Processing</span
+                                    >
+                                @else
+                                    <span class="badge badge-muted"
+                                        >Unpaid</span
+                                    >
+                                @endif
+                            </td>
+                            <td>
                                 <span
                                     class="badge @if($ad->status==='active') badge-success @elseif($ad->status==='draft') badge-warning @elseif($ad->status==='rejected') badge-error @else badge-muted @endif"
                                     >{{ ucfirst($ad->status) }}</span
@@ -53,14 +72,43 @@
                             <td>{{ $ad->clicks }}</td>
                             <td>
                                 @if ($ad->status === 'draft')
-                                    <form
-                                        method="post"
-                                        action="/admin/ads/{{ $ad->id }}/approve"
-                                        style="display: inline"
-                                    >
-                                        @csrf
-                                        <button class="quiet">Approve</button>
-                                    </form>
+                                    @if ($ad->payment_status === 'paid')
+                                        <form
+                                            method="post"
+                                            action="/admin/ads/{{ $ad->id }}/approve"
+                                            style="display: inline"
+                                        >
+                                            @csrf
+                                            <button class="quiet">
+                                                Approve
+                                            </button>
+                                        </form>
+                                    @else
+                                        <span class="quiet"
+                                            >Awaiting payment</span
+                                        >
+                                        <details
+                                            class="editor"
+                                            style="display: inline"
+                                        >
+                                            <summary>Mark paid</summary>
+                                            <form
+                                                method="post"
+                                                action="/admin/ads/{{ $ad->id }}/mark-paid"
+                                            >
+                                                @csrf
+                                                <input
+                                                    name="receipt"
+                                                    required
+                                                    maxlength="120"
+                                                    placeholder="Bank transfer ref / receipt no."
+                                                />
+                                                <button class="quiet">
+                                                    Record payment
+                                                </button>
+                                            </form>
+                                        </details>
+                                    @endif
                                     <form
                                         method="post"
                                         action="/admin/ads/{{ $ad->id }}/reject"

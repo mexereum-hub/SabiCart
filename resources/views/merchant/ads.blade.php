@@ -4,7 +4,7 @@
         <div>
             <div class="eyebrow">ADVERTISING</div>
             <h1>Ad Campaigns</h1>
-            <p>Run ads on other SabiCart dashboards. Shoppers who view your ad for 20+ seconds earn shipping credit — paid from your prepaid fee.</p>
+            <p>Run ads on other SabiCart dashboards. Pay the prepaid fee securely via Paystack — your ad goes live after payment is verified and the platform approves it. Shoppers who view your ad for 20+ seconds earn shipping credit from your fee.</p>
         </div>
         <a class="button" href="#new-ad">+ New ad</a>
     </div>
@@ -61,8 +61,8 @@
                     required
                     value="250000"
                 /><small
-                    >Minimum {{ $minFee }} for 7 days. Fee is prepaid before the
-                    ad goes live.</small
+                    >Minimum {{ $minFee }} for 7 days. Charged via Paystack
+                    after you create the draft.</small
                 ></label
             >
             <label
@@ -85,7 +85,7 @@
                     purchase earn this % of your fee as shipping credit.</small
                 ></label
             >
-            <button type="submit">Create ad (draft)</button>
+            <button type="submit">Create ad draft</button>
         </form>
     </section>
 
@@ -93,7 +93,7 @@
         <div class="page-head">
             <div>
                 <h2>Your campaigns</h2>
-                <p>Ads you have submitted. Drafts need platform approval before going live.</p>
+                <p>Your campaigns. Drafts must be paid, then approved by the platform, before going live.</p>
             </div>
         </div>
         @if ($ads->isEmpty())
@@ -105,6 +105,7 @@
                         <tr>
                             <th>Title</th>
                             <th>Fee</th>
+                            <th>Payment</th>
                             <th>Status</th>
                             <th>Impressions</th>
                             <th>Clicks</th>
@@ -123,10 +124,28 @@
                                     {{ \App\Services\Ad::formatNaira($ad->fee_kobo) }}
                                 </td>
                                 <td>
+                                    @if ($ad->payment_status === 'paid')
+                                        <span class="badge badge-success"
+                                            >Paid</span
+                                        >
+                                    @elseif ($ad->payment_status === 'pending')
+                                        <span class="badge badge-warning"
+                                            >Processing</span
+                                        >
+                                    @else
+                                        <span class="badge badge-muted"
+                                            >Unpaid</span
+                                        >
+                                    @endif
+                                </td>
+                                <td>
                                     <span
                                         class="badge @if($ad->status==='active') badge-success @elseif($ad->status==='draft') badge-warning @elseif($ad->status==='rejected') badge-error @else badge-muted @endif"
                                         >{{ ucfirst($ad->status) }}</span
                                     >
+                                    @if ($ad->status === 'draft' && $ad->payment_status === 'paid')
+                                        <small>Awaiting review</small>
+                                    @endif
                                 </td>
                                 <td>{{ $ad->impressions }}</td>
                                 <td>{{ $ad->clicks }}</td>
@@ -146,6 +165,17 @@
                                             />
                                             <button class="quiet">
                                                 {{ $ad->status==='active' ? 'Pause' : 'Resume' }}
+                                            </button>
+                                        </form>
+                                    @elseif ($ad->status==='draft' && $ad->payment_status !== 'paid')
+                                        <form
+                                            method="post"
+                                            action="/merchant/ads/{{ $ad->id }}/pay"
+                                            style="display: inline"
+                                        >
+                                            @csrf
+                                            <button class="quiet">
+                                                {{ $ad->payment_status === 'pending' && $ad->checkout_url ? 'Resume payment' : 'Pay ' . \App\Services\Ad::formatNaira($ad->fee_kobo) }}
                                             </button>
                                         </form>
                                     @elseif ($ad->status==='draft')

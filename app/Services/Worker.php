@@ -62,11 +62,22 @@ class Worker
             }
         }
         // Auto-cancel unpaid pending orders older than the threshold so stock
-        // is released and shoppers are not left waiting indefinitely.
+        // is released and shoppers are not left waiting indefinitely. Orders
+        // that were sent a checkout link are verified with Paystack first — a
+        // payment may have completed while its webhook is still in flight.
         foreach (DB::table('store_orders')->where('payment_status', 'pending')->where('created_at', '<', now()->subHours($cancelAfterHours))->orderBy('id')->limit($cancellationBatch)->get() as $order) {
             try {
+                if ($order->checkout_url) {
+                    $key = Paystack::key(config('services.paystack.platform_key'));
+                    $tx = Paystack::request($key, 'GET', '/transaction/verify/'.rawurlencode($order->reference));
+                    if (($tx['status'] ?? '') === 'success') {
+                        $this->confirmOrder($order, $tx);
+
+                        continue;
+                    }
+                }
                 if (OrderCancel::pending($order, null, 'auto-cancel: unpaid after '.$cancelAfterHours.'h') !== null) {
-                    DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Order '.$order->reference.' was auto-cancelled because payment was not completed within '.$cancelAfterHours.' hours. No charge was made. Send MENU to start a new order.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+                    DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Order '.$order->reference.' was auto-cancelled because payment was not completed within '.$cancelAfterHours.' hours. If you already paid, your payment will be refunded — send MENU to start a new order.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
                     $stats['orders_cancelled']++;
                 }
             } catch (\Throwable $e) {
@@ -166,7 +177,18 @@ class Worker
         $store = DB::table('stores')->where('id', $order->store_id)->first();
         DB::transaction(function () use ($order, $store) {
             $current = DB::table('store_orders')->where('id', $order->id)->lockForUpdate()->first();
-            if (! $current || $current->payment_status !== 'pending') {
+            if (! $current) {
+                return;
+            }if ($current->payment_status === 'cancelled') {
+                // The charge verified but the order was already cancelled
+                // (expiry or manual). Surface it for a refund/fulfillment
+                // decision instead of silently dropping a real payment.
+                DB::table('store_orders')->where('id', $current->id)->update(['payment_status' => 'refund_due', 'updated_at' => now()]);
+                DB::table('audit_logs')->insert(['actor_id' => null, 'store_id' => $current->store_id, 'action' => 'order.late_payment', 'target' => (string) $current->id.': '.$current->reference, 'created_at' => now(), 'updated_at' => now()]);
+                DB::table('outbound_messages')->insert(['store_id' => $current->store_id, 'phone' => $current->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Payment for order '.$current->reference.' was received after the order was cancelled. The store will contact you to arrange a refund or fulfillment.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
+
+                return;
+            }if ($current->payment_status !== 'pending') {
                 return;
             }DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'paid', 'updated_at' => now()]);
             $current->payment_status = 'paid';
@@ -179,7 +201,13 @@ class Worker
     // post-payment return page and the public tracking page; a failed lookup never throws.
     public function refreshOrder(object $order): object
     {
-        if (($order->payment_status ?? '') === 'pending') {
+        $status = $order->payment_status ?? '';
+        // Pending orders are verified on every view. Recently cancelled ones
+        // are too — a late payment flips them to refund_due so the customer
+        // sees the exception state instead of a plain cancellation.
+        $checkable = $status === 'pending'
+            || ($status === 'cancelled' && ! empty($order->updated_at) && strtotime((string) $order->updated_at) > time() - 7 * 86400);
+        if ($checkable) {
             try {
                 $key = Paystack::key(config('services.paystack.platform_key'));
                 $tx = Paystack::request($key, 'GET', '/transaction/verify/'.rawurlencode($order->reference));
@@ -244,10 +272,21 @@ class Worker
                 return;
             }$attempt = DB::table('billing_attempts')->where('reference', $ref)->first();
             $order = $attempt ? null : DB::table('store_orders')->where('reference', $ref)->first();
+            $ad = ($attempt || $order) ? null : DB::table('ads')->where('payment_reference', $ref)->first();
             $tx = Paystack::request($key, 'GET', '/transaction/verify/'.rawurlencode($ref));
             $customer = $tx['customer']['customer_code'] ?? '';
             if ($order) {
                 $this->confirmOrder($order, $tx);
+
+                return;
+            }if ($ad) {
+                $this->checkPayment($tx, $ref, (int) $ad->fee_kobo, 'NGN');
+                DB::transaction(function () use ($ad) {
+                    $current = DB::table('ads')->where('id', $ad->id)->lockForUpdate()->first();
+                    if (! $current || $current->payment_status === 'paid') {
+                        return;
+                    }DB::table('ads')->where('id', $ad->id)->update(['payment_status' => 'paid', 'paid_at' => now(), 'updated_at' => now()]);
+                });
 
                 return;
             }if (! $customer) {
