@@ -60,7 +60,9 @@
                     ><a href="/merchant/billing">Billing &amp; earnings</a
                     ><a href="/merchant/ads">Ads</a>
                 @else
-                    <a href="/admin/stores">Stores</a
+                    <a href="/admin">Overview</a
+                    ><a href="/admin/orders">Orders</a
+                    ><a href="/admin/stores">Stores</a
                     ><a href="/admin/plans">Plans</a
                     ><a href="/admin/verification">Verification (Korapay)</a
                     ><a href="/admin/health">System health</a

@@ -65,6 +65,10 @@ return [
     'worker' => [
         'queue_enabled' => env('WORKER_QUEUE_ENABLED', false),
         'queue' => env('WORKER_QUEUE', 'store-worker'),
+        // Process webhook queues inline after the webhook ack (seconds instead
+        // of waiting for the next cron tick). Disable if the host kills
+        // post-response work: WORKER_INLINE=false.
+        'inline' => env('WORKER_INLINE', true),
         'webhook_batch' => env('WORKER_WEBHOOK_BATCH', 2),
         'checkout_batch' => env('WORKER_CHECKOUT_BATCH', 2),
         'message_batch' => env('WORKER_MESSAGE_BATCH', 4),

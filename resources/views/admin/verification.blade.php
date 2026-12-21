@@ -23,12 +23,17 @@
                 Korapay is connected. If the service is unavailable, onboarding
                 saves the merchant's details and marks verification as
                 <strong>pending</strong>
-                for manual review in the store details below.
+                for manual review below or in
+                <a href="/admin/stores">store details</a
+                >.
             @else
                 Add a live Korapay secret key to run automatic checks. Until
                 then, new verifications are saved as
                 <strong>pending</strong>
-                and can be approved manually in each store's details below.
+                and can be approved manually below or in each store's details on
+                the
+                <a href="/admin/stores">Stores</a>
+                page.
             @endif
         </p>
         <form method="post" action="/admin/settings/korapay" class="form-grid">
@@ -50,5 +55,65 @@
                 </button>
             </div>
         </form>
+    </section>
+    <section>
+        <div class="section-head">
+            <div>
+                <h2>Awaiting review</h2>
+                <p>Stores with a pending or failed Korapay check. Approve once you have verified the business details — full submission data is in each store's details.</p>
+            </div>
+            <span class="badge"
+                >{{ $pendingVerifications->count() }} store(s)</span
+            >
+        </div>
+        @forelse ($pendingVerifications as $vs)
+            <div class="card" style="margin-bottom: 10px">
+                <div
+                    class="row"
+                    style="
+                        justify-content: space-between;
+                        align-items: center;
+                        gap: 10px;
+                        flex-wrap: wrap;
+                    "
+                >
+                    <div>
+                        <strong>{{ $vs->name }}</strong>
+                        <span
+                            class="badge"
+                            >{{ $vs->verification_status }}</span
+                        >
+                        <p class="muted" style="margin: 4px 0 0">
+                            {{ $vs->verification_type ? strtoupper($vs->verification_type) : 'No check submitted' }}
+                            @if ($vs->business_name) ·{{ $vs->business_name }} @endif
+                            @if ($vs->business_registration_number) · Reg:{{ $vs->business_registration_number }} @endif
+                            @if ($vs->verification_checked_at) · checked{{ $vs->verification_checked_at }} @endif
+                        </p>
+                        @if ($vs->verification_message)
+                            <p class="muted" style="
+                                    margin: 4px 0 0;
+                                ">{{ $vs->verification_message }}</p>
+                        @endif
+                    </div>
+                    <div style="display: flex; gap: 8px; align-items: center">
+                        <a
+                            class="quiet"
+                            href="/admin/stores#store-{{ $vs->id }}"
+                            >Details</a
+                        >
+                        <form
+                            method="post"
+                            action="/admin/stores/{{ $vs->id }}/verification/approve"
+                            onsubmit="return confirm('Mark {{ $vs->name }} verification as verified?')"
+                        >
+                            @csrf
+                            <button class="quiet">Approve</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        @empty
+            <p class="muted">Nothing awaiting review — all submitted verifications are verified or unsubmitted.</p>
+        @endforelse
     </section>
 @endsection

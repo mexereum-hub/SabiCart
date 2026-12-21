@@ -14,12 +14,12 @@ use RuntimeException;
 
 class Worker
 {
-    public function run(): void
+    public function run(?int $webhookBatch = null, ?int $checkoutBatch = null, ?int $messageBatch = null, ?int $cancellationBatch = null): void
     {
-        $webhookBatch = max(1, min(100, (int) config('services.worker.webhook_batch', 2)));
-        $checkoutBatch = max(1, min(100, (int) config('services.worker.checkout_batch', 2)));
-        $messageBatch = max(1, min(100, (int) config('services.worker.message_batch', 4)));
-        $cancellationBatch = max(1, min(100, (int) config('services.worker.cancellation_batch', 5)));
+        $webhookBatch ??= max(1, min(100, (int) config('services.worker.webhook_batch', 2)));
+        $checkoutBatch ??= max(1, min(100, (int) config('services.worker.checkout_batch', 2)));
+        $messageBatch ??= max(1, min(100, (int) config('services.worker.message_batch', 4)));
+        $cancellationBatch ??= max(1, min(100, (int) config('services.worker.cancellation_batch', 5)));
         $cancelAfterHours = max(1, (int) config('services.worker.cancel_after_hours', 25));
         $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0, 'orders_cancelled' => 0];
         foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit($webhookBatch)->get() as $event) {
@@ -109,6 +109,24 @@ class Worker
             'pending_orders' => DB::table('store_orders')->where('payment_status', 'pending')->count(),
         ];
         Cache::put('worker:last_stats', json_encode($stats + ['at' => now()->toIso8601String()], JSON_THROW_ON_ERROR));
+    }
+
+    // Keep draining until the queues are empty or the time budget is spent.
+    // Used by the inline webhook fast-path so a burst of shoppers is cleared in
+    // seconds-to-a-minute instead of trickling out at the cron's 2-events/min.
+    public function runBurst(float $budgetSeconds = 20): void
+    {
+        $deadline = microtime(true) + $budgetSeconds;
+        do {
+            $this->run(10, 2, 10);
+        } while (microtime(true) < $deadline && $this->hasPendingWork());
+    }
+
+    public function hasPendingWork(): bool
+    {
+        return DB::table('webhook_events')->where('status', 'pending')->exists()
+            || DB::table('outbound_messages')->where('status', 'pending')->exists()
+            || DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '<', 5)->exists();
     }
 
     public function event(object $event): void

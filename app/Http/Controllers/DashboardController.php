@@ -81,8 +81,10 @@ class DashboardController extends Controller
     public function adminVerification(Request $r)
     {
         $this->admin($r);
+        $pending = DB::table('stores')->whereIn('verification_status', ['pending', 'failed'])->orderBy('name')
+            ->get(['id', 'name', 'verification_status', 'verification_type', 'business_type', 'business_name', 'business_registration_number', 'verification_message', 'verification_checked_at']);
 
-        return view('admin.verification');
+        return view('admin.verification', ['pendingVerifications' => $pending]);
     }
 
     public function adminAudit(Request $r)
@@ -1027,7 +1029,9 @@ class DashboardController extends Controller
         $s = DB::table('stores')->where('id', $o->store_id)->first();
         abort_unless($s, 404);
 
-        return view('order', ['o' => $o, 's' => $s, 'items' => OrderItems::for($o), 'isAdmin' => true]);
+        $items = OrderItems::for($o);
+
+        return view('order', ['o' => $o, 's' => $s, 'items' => $items, 'physical' => collect($items)->contains(fn ($i) => $i['type'] === 'physical'), 'isAdmin' => true]);
     }
 
     public function orderRefund(Request $r, int $id)

@@ -20,9 +20,46 @@ class WebhookController extends Controller
         $data = json_decode($raw, true);
         abort_unless(is_array($data), 400);
         DB::table('webhook_events')->insertOrIgnore(['store_id' => $store, 'kind' => $kind, 'dedupe' => hash('sha256', $kind.':'.$store.':'.$raw), 'payload' => $raw, 'created_at' => now(), 'updated_at' => now()]);
-        RunStoreWorker::dispatchIfConfigured();
+        $this->kickWorker();
 
         return response('ok');
+    }
+
+    // Shoppers expect a reply in seconds, but store:work only runs on the
+    // once-a-minute cron. When no queue worker is configured, drain the queues
+    // in a terminating callback — it runs after the 'ok' response is flushed,
+    // so Meta gets its fast ack while the shopper's reply goes out immediately.
+    // The shared 'store-work' lock keeps this from colliding with the cron run
+    // or a second simultaneous webhook; whoever loses the lock skips and the
+    // winner's run picks up every pending row anyway.
+    private function kickWorker(): void
+    {
+        try {
+            if (RunStoreWorker::dispatchIfConfigured()) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            logger()->warning('worker_queue_dispatch_failed', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+        }
+        if (app()->runningUnitTests() || ! config('services.worker.inline', true)) {
+            return;
+        }
+        app()->terminating(function () {
+            try {
+                $lock = Cache::lock('store-work', 180);
+                if (! $lock->get()) {
+                    return;
+                }
+                try {
+                    (new Worker)->runBurst(20);
+                    Cache::put('worker:last_run', now()->toIso8601String());
+                } finally {
+                    $lock->release();
+                }
+            } catch (\Throwable $e) {
+                logger()->warning('inline_worker_failed', ['error' => mb_substr($e->getMessage(), 0, 300)]);
+            }
+        });
     }
 
     public function verifyMeta(Request $r)
