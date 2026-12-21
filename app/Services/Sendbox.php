@@ -109,7 +109,7 @@ class Sendbox
 
         try {
             $response = Http::withHeaders(['Authorization' => $key])->acceptJson()
-                ->timeout(15)->post(self::baseUrl().'/shipment_delivery_quote', $payload);
+                ->timeout(10)->post(self::baseUrl().'/shipment_delivery_quote', $payload);
         } catch (ConnectionException $e) {
             throw new SendboxException('Sendbox could not be reached. Try again later.', 0, [], $e);
         } catch (\Throwable $e) {

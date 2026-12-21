@@ -235,8 +235,9 @@ class Commerce
     }
 
     // Delivery charge for a checkout: free over the merchant's threshold,
-    // otherwise a Sendbox quote when enabled, otherwise the per-state zone fee,
-    // otherwise the flat delivery_fee.
+    // otherwise the per-state zone fee (explicit merchant pricing wins),
+    // otherwise a Sendbox quote when enabled for uncovered states, otherwise
+    // the flat delivery_fee.
     // Returns ['rate' => int (kobo), 'carrier' => string|null].
     private function deliveryCharge(object $s, array $state, string $phone = ''): array
     {
@@ -253,20 +254,23 @@ class Commerce
         }
 
         $destination = $state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''));
-        $fallback = $this->zoneRate($s, $destination) ?? $flatRate;
+        $zone = $this->zoneRate($s, $destination);
+        if ($zone !== null) {
+            return ['rate' => $zone, 'carrier' => null];
+        }
 
         // Merchants may paste their own Sendbox token; when blank the platform
         // token from SENDBOX_SECRET_KEY is used for every store.
         $storeKey = trim((string) ($s->sendbox_key ?? ''));
         if (! $s->sendbox_enabled || ($storeKey === '' && ! Sendbox::configured())) {
-            return ['rate' => $fallback, 'carrier' => null];
+            return ['rate' => $flatRate, 'carrier' => null];
         }
 
         $origin = Shipping::merchantState($s);
         $weight = $this->cartWeight($s, $state['cart']);
 
         if ($origin === null || $destination === null || $weight <= 0) {
-            return ['rate' => $fallback, 'carrier' => null];
+            return ['rate' => $flatRate, 'carrier' => null];
         }
 
         try {
@@ -298,17 +302,21 @@ class Commerce
                 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300),
             ]);
 
-            return ['rate' => $fallback, 'carrier' => null];
+            return ['rate' => $flatRate, 'carrier' => null];
         }
     }
 
-    // Shopper-facing delivery fee hint: flat amount, or "varies by state" when
-    // the merchant configured per-state zone fees.
+    // Shopper-facing delivery fee hint: flat amount, "varies by state" when the
+    // merchant set zone fees, "calculated at checkout" when Sendbox quoting is
+    // on, otherwise the flat delivery_fee.
     private function deliveryHint(object $s): string
     {
         $zones = json_decode((string) ($s->delivery_fees ?? ''), true);
         if (is_array($zones) && $zones !== []) {
             return 'delivery fee varies by destination state';
+        }
+        if ($s->sendbox_enabled) {
+            return 'delivery fee calculated at checkout';
         }
 
         return 'delivery fee '.$this->amount((int) ($s->delivery_fee ?? 0), $s->currency);
@@ -808,7 +816,19 @@ class Commerce
         $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
         $ref = 'ord'.Str::lower(Str::random(30));
         DB::table('store_orders')->insert(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
-        $this->sendButtons($s->id, $phone, 'Order '.$ref.' total '.$this->amount($total, $s->currency).($discount > 0 ? ' (coupon '.$couponCode.' saved '.$this->amount($discount, $s->currency).')' : '').'. Preparing secure checkout.', [
+        // Full fee breakdown before payment: shopper sees items, delivery
+        // (with carrier when quoted) and any coupon discount separately.
+        $summary = 'Order '.$ref.' — items '.$this->amount($subtotal, $s->currency);
+        if ($state['method'] === 'delivery') {
+            $summary .= $charge['rate'] > 0
+                ? ' + delivery '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '')
+                : ' + free delivery';
+        }
+        if ($discount > 0) {
+            $summary .= ' − coupon '.$couponCode.' '.$this->amount($discount, $s->currency);
+        }
+        $summary .= ' = total '.$this->amount($total, $s->currency).'. Preparing secure checkout.';
+        $this->sendButtons($s->id, $phone, $summary, [
             ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
             ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],
             ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],

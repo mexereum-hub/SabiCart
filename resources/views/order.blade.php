@@ -85,6 +85,13 @@
             @if ($o->delivery_state)
                 <p><strong>Delivery state</strong><br />{{ $o->delivery_state }}</p>
             @endif
+            @if ($o->method==='delivery' && $o->shipping_rate !== null)
+                <p>
+                    <strong>Delivery fee</strong
+                    ><br />{{ \App\Services\Money::format((int) $o->shipping_rate, $o->currency) }}
+                    @if ($o->shipping_carrier) ·{{ $o->shipping_carrier }} @endif
+                </p>
+            @endif
             @if ($isAdmin)
                 <p class="muted">Read-only platform view. The store owner updates fulfillment.</p>
                 @if ($o->payment_status==='pending')

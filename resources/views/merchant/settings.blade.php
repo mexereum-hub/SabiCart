@@ -114,10 +114,10 @@
                 <span class="field-label"
                     >Sendbox calculated shipping
                     <small
-                        >When on, delivery is quoted per-order via Sendbox
-                        (cheapest carrier) instead of the fixed or per-state
-                        fee. Requires product weights; uses the platform Sendbox
-                        account unless you paste your own token below.</small
+                        >When on, states without a fee above are quoted
+                        per-order via Sendbox (cheapest carrier). Requires
+                        product weights; uses the platform Sendbox account
+                        unless you paste your own token below.</small
                     ></span
                 ><label class="check"
                     ><input
@@ -227,8 +227,8 @@
                 <span class="field-label"
                     >Delivery fee per state (subunits)<small
                         >Overrides the fixed fee for each destination state —
-                        e.g. 500000 = ₦5,000. Leave blank to use the fixed fee.
-                        Sendbox quotes still win when enabled. 0 = free delivery
+                        e.g. 500000 = ₦5,000. Your per-state fees always win;
+                        Sendbox only quotes states left blank. 0 = free delivery
                         to that state.</small
                     ></span
                 >
