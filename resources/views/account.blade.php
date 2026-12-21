@@ -73,4 +73,54 @@
             ><button>Change password</button>
         </form>
     </section>
+    <section>
+        <h2>Delete account &amp; data</h2>
+        @if ($deletionRequest)
+            <p>
+                Latest request:
+                <span class="badge">{{ $deletionRequest->status }}</span>
+                submitted {{ $deletionRequest->created_at }}.
+                @if ($deletionRequest->status === 'pending')
+                    Our team will review it and confirm what can be deleted —
+                    see
+                    <a href="/data-deletion">data deletion instructions</a>
+                    for what may be retained.
+                @elseif ($deletionRequest->handled_at)
+                    Handled {{ $deletionRequest->handled_at }}
+                    @if ($deletionRequest->note) —{{ $deletionRequest->note }}@endif
+                    .
+                @endif
+            </p>
+        @else
+            <p>Request deletion of your personal information. The request is tracked and handled manually by our team — nothing is deleted automatically.</p>
+            <form
+                method="post"
+                action="/account/deletion-request"
+                class="stack"
+            >
+                @csrf
+                <label
+                    >Reason (optional)<textarea
+                        name="reason"
+                        maxlength="1000"
+                        placeholder="Tell us what you would like deleted"
+                    ></textarea>
+                </label>
+                @error ('deletion')
+                    <p class="form-error">{{ $message }}</p>
+                @enderror
+                <button
+                    class="quiet"
+                    type="submit"
+                    onclick="
+                        return confirm(
+                            'Submit a deletion request? Our team will review it before anything is deleted.',
+                        );
+                    "
+                >
+                    Request account deletion
+                </button>
+            </form>
+        @endif
+    </section>
 @endsection

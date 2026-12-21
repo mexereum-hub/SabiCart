@@ -26,6 +26,10 @@
                 @else
                     Ask the administrator to reconcile it before retrying.
                 @endif
+                <a
+                    href="/merchant/subscription/callback?reference={{ $billingPending->reference }}"
+                    >Check payment status</a
+                >
             </p>
         </section>
     @endif

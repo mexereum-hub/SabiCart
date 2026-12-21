@@ -1,7 +1,7 @@
 @extends ('policies.base', ['policyTitle' => 'Data Deletion Instructions'])
 @section ('policy-body')
     <div class="policy-body">
-        <p>This page explains how to ask us to delete personal information that {{ config('policies.operator') }} holds about you in connection with SabiCart and the WhatsApp stores operated on it. Requests are handled manually by our team; there is no self-service deletion tool.</p>
+        <p>This page explains how to ask us to delete personal information that {{ config('policies.operator') }} holds about you in connection with SabiCart and the WhatsApp stores operated on it. Requests are handled manually by our team; merchants can submit a tracked request from Account security in the dashboard, and shoppers can ask by WhatsApp or email.</p>
 
         <h2>1. What information may be deleted</h2>
         <p>Depending on whether you are a merchant or a shopper, the following may be subject to deletion:</p>
@@ -47,8 +47,11 @@
         <h2>4. If you are a merchant</h2>
         <ol>
             <li>
-                Send your request from the account email address registered to
-                your store, and name the store.
+                Sign in and open <strong>Account security</strong> →
+                <strong>Delete account &amp; data</strong> to submit a tracked
+                request (recommended — it records ownership and status). You can
+                also email us from the account email address registered to your
+                store, and name the store.
             </li>
             <li>
                 State whether the request concerns your account details, your

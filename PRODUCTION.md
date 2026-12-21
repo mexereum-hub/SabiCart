@@ -120,8 +120,10 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
       add each plan using the **exact live plan code**, currency and amount in subunits.
       Paystack charges the plan price, so a mismatch between the code and the dashboard amount
       fails verification.
-- [ ] Decide and document how you will **settle merchant balances** (the running "Balance owed"
-      is the total of a store's paid orders; payouts are offline — there is no automatic split).
+- [ ] Decide and document your **settlement workflow**: the app splits each store's
+      paid orders into outstanding vs settled balances, and the operator records every
+      offline payout on `/admin/settlements` with its bank/transfer reference — the
+      batch links the exact orders it covered. There is still no automated payout.
 - [ ] Confirm the single live key collects **both** subscriptions and customer orders.
 
 ## E. Meta / WhatsApp
@@ -272,7 +274,9 @@ available on every host — if yours lacks it, use the hosting panel's backup or
 ## K. Staged go-live verification (with live keys, low stakes)
 
 - [ ] Create the **first real store** and complete the full owner flow: activation code →
-      change password → choose a plan → pay → dashboard unlocks.
+      change password → store setup + Korapay verification → choose the commission plan or a
+      plan → pay → dashboard unlocks. Confirm the setup-progress tracker shows each step's
+      next action and owner (a pending verification should read as waiting on the platform).
 - [ ] Confirm Paystack receives the charge in the **live** account and the platform webhook is
       verified (check the dashboard's subscription revenue and the store's Access = active).
 - [ ] With a real, opted-in phone, run the shopper flow end to end: MENU → add digital and
@@ -287,6 +291,14 @@ available on every host — if yours lacks it, use the hosting panel's backup or
       Paystack; and that a malformed or unknown number fails with a clear message and no data.
       The tracker and `/checkout/return` link to each other for the same order.
 - [ ] Replay the webhook and confirm no duplicate activation or fulfillment.
+- [ ] Exercise the **subscription lifecycle** against Paystack test/live tooling:
+      first verified payment activates access, a renewal extends `paid_until`
+      once per reference, a failed renewal (`invoice.payment_failed`) sets
+      `past_due`, merchant cancel stops renewals (`non-renewing`) while access
+      continues to `paid_until`, a plan switch replaces the subscription cleanly,
+      duplicate webhook deliveries are idempotent, and a subscription
+      refund/dispute is audit-logged. Confirm an uncertain cancel (simulate a
+      timeout) lands in `provider_cancel_state` and reconciles via Sync provider.
 - [ ] Verify a second store cannot see the first store's products/orders (tenant isolation).
 - [ ] Cancel or let a subscription lapse and confirm new sales stop and access re-locks; then
       confirm the renewal path restores access.

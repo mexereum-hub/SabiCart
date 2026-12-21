@@ -16,8 +16,34 @@ class AccountController extends Controller
         abort_unless($r->user()->enabled, 403);
         $u = $r->user();
         $backupCount = $u->mfa_backup_codes ? count(json_decode((string) $u->mfa_backup_codes, true) ?: []) : 0;
+        $deletionRequest = DB::table('deletion_requests')->where('user_id', $u->id)->orderByDesc('id')->first();
 
-        return view('account', ['mfaEnabled' => (bool) $u->mfa_enabled_at, 'backupCount' => $backupCount]);
+        return view('account', ['mfaEnabled' => (bool) $u->mfa_enabled_at, 'backupCount' => $backupCount, 'deletionRequest' => $deletionRequest]);
+    }
+
+    // Self-service deletion request — tracked with an owner and status; the
+    // actual deletion is still performed manually by an administrator.
+    public function requestDeletion(Request $r)
+    {
+        abort_unless($r->user()->enabled, 403);
+        $u = $r->user();
+        $v = $r->validate(['reason' => 'nullable|string|max:1000']);
+        $open = DB::table('deletion_requests')->where('user_id', $u->id)->whereIn('status', ['pending'])->exists();
+        if ($open) {
+            return back()->withErrors(['deletion' => 'You already have a deletion request awaiting review.']);
+        }
+        DB::table('deletion_requests')->insert([
+            'user_id' => $u->id,
+            'store_id' => $u->store_id,
+            'email' => $u->email,
+            'reason' => $v['reason'] ?? null,
+            'status' => 'pending',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('audit_logs')->insert(['actor_id' => $u->id, 'store_id' => $u->store_id, 'action' => 'account.deletion_requested', 'created_at' => now(), 'updated_at' => now()]);
+
+        return back()->with('message', 'Deletion request received. Our team will review it and confirm what can be deleted — see the request status below.');
     }
 
     public function change(Request $r)

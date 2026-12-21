@@ -13,6 +13,10 @@
         @endif
     </div>
 
+    @if (\App\Services\SetupProgress::incomplete($steps))
+        @include ('_setup-progress')
+    @endif
+
     @if ($onboarded)
         <section id="setup-summary" aria-labelledby="setup-summary-title">
             <div class="section-head">

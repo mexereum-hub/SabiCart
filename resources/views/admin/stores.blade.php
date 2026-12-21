@@ -358,12 +358,32 @@
                         @if ($s->cancel_at_period_end) · cancels at period end @endif
                         · paid through {{ $s->paid_until ?? '—' }}
                     </p>
+                    @if ($s->provider_cancel_state && $s->provider_cancel_state !== 'confirmed')
+                        <p class="muted">
+                            Provider cancellation:
+                            <span
+                                class="badge"
+                                >{{ $s->provider_cancel_state }}</span
+                            >
+                            @if ($s->cancel_requested_at) requested{{ $s->cancel_requested_at }} @endif
+                            — Paystack renewals may still be running.
+                        </p>
+                        <form
+                            method="post"
+                            action="/admin/stores/{{ $s->id }}/subscription/sync"
+                        >
+                            @csrf
+                            <button class="quiet">Sync provider</button>
+                        </form>
+                    @elseif ($s->provider_cancel_state === 'confirmed')
+                        <p class="muted">Provider cancellation confirmed — renewals stopped at Paystack.</p>
+                    @endif
                     <form
                         method="post"
                         action="/admin/stores/{{ $s->id }}/subscription/cancel"
                         onsubmit="
                             return confirm(
-                                'Force-cancel this subscription? The merchant loses dashboard access immediately. Disable it in Paystack too if it is still billing.',
+                                'Force-cancel this subscription? The merchant loses dashboard access immediately. Stopping Paystack renewals is tracked as an open task you can sync afterwards.',
                             );
                         "
                     >

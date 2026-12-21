@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\SetupProgress;
 use App\Services\Shipping;
 use App\Services\StorefrontTheme;
 use App\Services\Verification;
@@ -69,6 +70,7 @@ class OnboardingController extends Controller
             'currentType' => $currentType,
             'isRegistered' => $currentType === 'registered',
             'cacValue' => old('cac_number', $s->business_registration_number),
+            'steps' => SetupProgress::steps($r->user(), $s),
         ]);
     }
 

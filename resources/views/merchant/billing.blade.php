@@ -25,7 +25,31 @@
                             >Paid through {{ $subscription->paid_until ?? '—' }}</small
                         >
                     </div>
-                    @if ($subscription->cancel_at_period_end)
+                    @if (in_array($subscription->provider_cancel_state ?? null, ['pending', 'unknown', 'failed', 'manual'], true))
+                        <p class="muted">
+                            @if ($subscription->provider_cancel_state === 'manual')
+                                Cancellation is recorded locally, but no
+                                provider subscription is linked yet — the
+                                platform administrator must stop billing in
+                                Paystack.
+                            @else
+                                Cancellation is recorded, but Paystack
+                                {{ $subscription->provider_cancel_state === 'unknown' ? 'could not be reached to confirm it' : ($subscription->provider_cancel_state === 'failed' ? 'rejected the disable request' : 'has not confirmed it yet') }}.
+                                We keep checking automatically.
+                            @endif
+                        </p>
+                        @if ($subscription->provider_cancel_state !== 'manual')
+                            <form
+                                method="post"
+                                action="/merchant/subscription/cancel-status"
+                            >
+                                @csrf
+                                <button class="quiet">
+                                    Check cancellation status
+                                </button>
+                            </form>
+                        @endif
+                    @elseif ($subscription->cancel_at_period_end)
                         <p class="muted">This subscription ends on {{ \Illuminate\Support\Carbon::parse($subscription->paid_until)->toFormattedDateString() }}. You keep full access until then.</p>
                     @elseif ($subscription->status==='active'&&$subscription->paid_until&&strtotime($subscription->paid_until)>time())
                         <form

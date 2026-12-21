@@ -9,6 +9,9 @@
         <a class="button" href="/merchant/products">+ Add product</a>
     </div>
     @include ('merchant._notices')
+    @if (\App\Services\SetupProgress::incomplete($steps))
+        @include ('_setup-progress')
+    @endif
     <div class="stats">
         <div>
             <span>Store access</span

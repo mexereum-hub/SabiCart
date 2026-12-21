@@ -67,6 +67,7 @@
                     ><a href="/admin/verification">Verification (Korapay)</a
                     ><a href="/admin/health">System health</a
                     ><a href="/admin/settlements">Settlements</a
+                    ><a href="/admin/deletion-requests">Deletion requests</a
                     ><a href="/admin/audit">Audit trail</a
                     ><a href="/admin/ads">Ads</a>
                 @endif
