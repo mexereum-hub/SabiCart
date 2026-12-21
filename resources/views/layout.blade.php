@@ -58,7 +58,8 @@
                     ><a href="/merchant/onboarding">Store setup</a
                     ><a href="/merchant/settings">Fulfillment</a
                     ><a href="/merchant/billing">Billing &amp; earnings</a
-                    ><a href="/merchant/ads">Ads</a>
+                    ><a href="/merchant/ads">Ads</a
+                    ><a href="/merchant/support">Support</a>
                 @else
                     <a href="/admin">Overview</a
                     ><a href="/admin/orders">Orders</a
@@ -69,7 +70,8 @@
                     ><a href="/admin/settlements">Settlements</a
                     ><a href="/admin/deletion-requests">Deletion requests</a
                     ><a href="/admin/audit">Audit trail</a
-                    ><a href="/admin/ads">Ads</a>
+                    ><a href="/admin/ads">Ads</a
+                    ><a href="/admin/support">Support</a>
                 @endif
                 <div class="side-note">
                     Live environment<br /><span

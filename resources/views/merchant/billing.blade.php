@@ -69,15 +69,43 @@
                 <h3>Earnings</h3>
                 <div class="compact-list">
                     <div>
-                        <span>Paid sales</span
+                        <span>Gross sales (paid orders)</span
                         ><span
-                            >{{ \App\Services\Money::format((int)$paidTotal,$store->currency) }}</span
+                            >{{ \App\Services\Money::format((int)$report['gross'],$store->currency) }}</span
                         >
+                    </div>
+                    <div>
+                        <span>Coupon discounts</span
+                        ><span
+                            >-{{ \App\Services\Money::format((int)$report['discounts'],$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>Delivery fees collected</span
+                        ><span
+                            >{{ \App\Services\Money::format((int)$report['delivery'],$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>Ad-reward credits applied</span
+                        ><span
+                            >-{{ \App\Services\Money::format((int)$report['rewards'],$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>Paid orders</span
+                        ><span>{{ $report['orders'] }}</span>
                     </div>
                     <div>
                         <span>SabiCart commission (3%)</span
                         ><span
                             >-{{ \App\Services\Money::format((int)$commissionTotal,$store->currency) }}</span
+                        >
+                    </div>
+                    <div>
+                        <span>Refunded orders</span
+                        ><span
+                            >{{ \App\Services\Money::format((int)$report['refunds'],$store->currency) }}</span
                         >
                     </div>
                     <div>
@@ -101,7 +129,7 @@
                         >
                     </div>
                 </div>
-                <p class="muted">Only paid orders count. Unpaid, cancelled, disputed and refunded orders are excluded automatically. Commission is 3% of the order total, rounded to the nearest kobo. Payouts are made offline by the platform and recorded below.</p>
+                <p class="muted">Only paid orders count toward gross and net. Discounts, delivery fees and ad-reward credits are components inside the gross total. Refunded orders are listed separately and excluded from net. Commission is 3% of the order total, rounded to the nearest kobo. Payouts are made offline by the platform and recorded below.</p>
                 @if ($payouts->isNotEmpty())
                     <h3>Payout history</h3>
                     <div class="table-wrap">

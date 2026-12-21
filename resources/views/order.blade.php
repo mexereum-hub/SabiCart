@@ -90,8 +90,9 @@
                     <strong>Delivery fee</strong
                     ><br />{{ \App\Services\Money::format((int) $o->shipping_rate, $o->currency) }}
                     @if ($o->shipping_carrier) ·{{ $o->shipping_carrier }} @endif
-                    @if ($o->shipping_quoted !== null && (int) $o->shipping_quoted === 0) ·standard
-                    rate (courier quote unavailable) @endif
+                    @if ($o->shipping_quoted !== null && (int) $o->shipping_quoted === 0)
+                        ·standard rate (courier quote unavailable)
+                    @endif
                 </p>
             @endif
             @if ($isAdmin)
@@ -312,6 +313,11 @@
                 @endif
             @endif
             <p class="muted">Courier booking and tracking are handled outside the app.</p>
+            @if (! $isAdmin)
+                <p class="muted" style="
+                        margin-top: 10px;
+                    ">Problem with this order? <a href="/merchant/support?order_ref={{ $o->reference }}">Open a support case</a> — it links straight to {{ $o->reference }}.</p>
+            @endif
         </section>
     </div>
 @endsection

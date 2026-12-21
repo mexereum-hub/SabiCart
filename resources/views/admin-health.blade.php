@@ -56,7 +56,15 @@
             ><strong>{{ $h['orders_pending'] }}</strong
             ><small
                 >{{ $h['orders_stale'] }} older than 24h · {{ $h['orders_unverified'] ?? 0 }} never
-                verified{{ ($h['orders_verify_errors'] ?? 0) ? ' · '.$h['orders_verify_errors'].' verify errors' : '' }}</small
+                verified{{ ($h['orders_verify_errors'] ?? 0) ? ' · '.$h['orders_verify_errors'].' verify errors' : '' }}{{ ($h['orders_checkout_exhausted'] ?? 0) ? ' · '.$h['orders_checkout_exhausted'].' checkout exhausted' : '' }}{{ ($h['orders_refund_due'] ?? 0) ? ' · '.$h['orders_refund_due'].' refund due' : '' }}</small
+            >
+        </div>
+        <div>
+            <span>Unsettled orders</span
+            ><strong>{{ $h['settlements_outstanding_count'] ?? 0 }}</strong
+            ><small
+                >{{ $h['settlements_oldest_outstanding'] ?? 'None outstanding' }} oldest
+                · <a href="/admin/settlements">record payout</a></small
             >
         </div>
         <div>
@@ -80,6 +88,12 @@
                 <div>
                     <span>Oldest unchecked order</span
                     ><span>{{ $h['orders_oldest_unchecked'] ?? '—' }}</span>
+                </div>
+                <div>
+                    <span>Oldest unsettled paid order</span
+                    ><span
+                        >{{ $h['settlements_oldest_outstanding'] ?? '—' }}</span
+                    >
                 </div>
                 <div>
                     <span>Failed webhook events</span

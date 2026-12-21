@@ -36,6 +36,10 @@ class Health
             'orders_unverified' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('last_verify_at')->count(),
             'orders_oldest_unchecked' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('last_verify_at')->min('created_at'),
             'orders_verify_errors' => DB::table('store_orders')->where('payment_status', 'pending')->where('last_verify_status', 'error')->count(),
+            'orders_checkout_exhausted' => DB::table('store_orders')->where('payment_status', 'pending')->whereNull('checkout_url')->where('checkout_attempts', '>=', 5)->count(),
+            'orders_refund_due' => DB::table('store_orders')->where('payment_status', 'refund_due')->count(),
+            'settlements_outstanding_count' => DB::table('store_orders')->where('payment_status', 'paid')->whereNull('settlement_id')->count(),
+            'settlements_oldest_outstanding' => DB::table('store_orders')->where('payment_status', 'paid')->whereNull('settlement_id')->min('created_at'),
             'subs_expiring_7d' => DB::table('subscriptions')->where('status', 'active')->where('paid_until', '>', now())->where('paid_until', '<=', now()->addDays(7))->count(),
             'stores_active' => DB::table('stores')->where('status', 'active')->count(),
             'stores_suspended' => DB::table('stores')->where('status', 'suspended')->count(),
@@ -72,6 +76,15 @@ class Health
         }
         if (($h['orders_verify_errors'] ?? 0) > 5) {
             $out[] = $h['orders_verify_errors'].' pending order(s) hit Paystack verification errors — check API key/connectivity.';
+        }
+        if (($h['orders_checkout_exhausted'] ?? 0) > 0) {
+            $out[] = $h['orders_checkout_exhausted'].' pending order(s) exhausted Paystack checkout initialization — open the order and use Retry checkout or cancel it.';
+        }
+        if (($h['orders_refund_due'] ?? 0) > 0) {
+            $out[] = $h['orders_refund_due'].' order(s) in refund_due — late payments awaiting a fulfill-or-refund decision in /admin/orders.';
+        }
+        if (($h['settlements_outstanding_count'] ?? 0) > 0 && ($h['settlements_oldest_outstanding'] ?? null) && Carbon::parse($h['settlements_oldest_outstanding'])->lt(now()->subDays(7))) {
+            $out[] = $h['settlements_outstanding_count'].' paid order(s) remain unsettled, oldest from '.$h['settlements_oldest_outstanding'].' — record a settlement in /admin/settlements.';
         }
         if ($h['messages_expired_24h']) {
             $out[] = $h['messages_expired_24h'].' outbound message(s) expired in the last 24h (customer outside the messaging window).';

@@ -17,6 +17,7 @@ use App\Services\OrderItems;
 use App\Services\OrderTransitions;
 use App\Services\Paystack;
 use App\Services\ProviderSubscription;
+use App\Services\Reporting;
 use App\Services\Sendbox;
 use App\Services\Settlement;
 use App\Services\SetupProgress;
@@ -219,6 +220,136 @@ class DashboardController extends Controller
         $this->audit($r, 'deletion_request.'.$v['status'], $req->store_id, (string) $id);
 
         return back()->with('message', 'Deletion request #'.$id.' marked '.$v['status'].'.');
+    }
+
+    // ---- support cases -------------------------------------------------
+    // Merchants open cases against an order reference; the platform team
+    // owns, statuses and notes them. Cases never move money or order state.
+
+    public function merchantSupport(Request $r)
+    {
+        $s = $this->merchant($r);
+        $case = null;
+        $notes = collect();
+        if ($cid = (int) $r->query('case')) {
+            $case = DB::table('support_cases')->where('store_id', $s->id)->where('id', $cid)->first();
+            abort_unless($case, 404);
+            $notes = DB::table('support_case_notes')->where('case_id', $case->id)->orderBy('id')->get();
+        }
+
+        return view('merchant.support', [
+            'store' => $s,
+            'cases' => DB::table('support_cases')->where('store_id', $s->id)->orderByDesc('id')->limit(50)->get(),
+            'case' => $case,
+            'notes' => $notes,
+            'prefillRef' => mb_substr((string) $r->query('order_ref', ''), 0, 60),
+            'shippingConfigured' => Shipping::configured($s),
+        ]);
+    }
+
+    public function merchantSupportCreate(Request $r)
+    {
+        $s = $this->merchant($r);
+        $v = $r->validate([
+            'order_reference' => 'nullable|string|max:60',
+            'subject' => 'required|string|max:140',
+            'body' => 'required|string|max:4000',
+        ]);
+        $order = null;
+        $ref = trim((string) ($v['order_reference'] ?? ''));
+        if ($ref !== '') {
+            $order = DB::table('store_orders')->where('store_id', $s->id)->where('reference', $ref)->first();
+            if (! $order) {
+                return back()->withErrors(['order_reference' => 'No order with that reference belongs to your store.'])->withInput();
+            }
+        }
+        $id = DB::table('support_cases')->insertGetId([
+            'store_id' => $s->id,
+            'store_order_id' => $order->id ?? null,
+            'order_reference' => $order->reference ?? null,
+            'subject' => trim($v['subject']),
+            'status' => 'open',
+            'created_by' => $r->user()->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('support_case_notes')->insert(['case_id' => $id, 'author_id' => $r->user()->id, 'is_staff' => 0, 'body' => trim($v['body']), 'created_at' => now()]);
+        $this->audit($r, 'support.case_opened', $s->id, (string) $id.($order ? ': '.$order->reference : ''));
+
+        return redirect('/merchant/support?case='.$id)->with('message', 'Support case opened — the platform team will reply here.');
+    }
+
+    public function merchantSupportNote(Request $r, int $id)
+    {
+        $s = $this->merchant($r);
+        $case = DB::table('support_cases')->where('store_id', $s->id)->where('id', $id)->first();
+        abort_unless($case, 404);
+        $v = $r->validate(['body' => 'required|string|max:4000']);
+        DB::table('support_case_notes')->insert(['case_id' => $case->id, 'author_id' => $r->user()->id, 'is_staff' => 0, 'body' => trim($v['body']), 'created_at' => now()]);
+        if ($case->status === 'resolved') {
+            DB::table('support_cases')->where('id', $case->id)->update(['status' => 'open', 'updated_at' => now()]);
+        }
+
+        return back()->with('message', 'Reply added.');
+    }
+
+    public function adminSupport(Request $r)
+    {
+        $this->admin($r);
+        $status = (string) $r->query('status', '');
+        $q = DB::table('support_cases')
+            ->join('stores', 'stores.id', '=', 'support_cases.store_id')
+            ->leftJoin('users as creator', 'creator.id', '=', 'support_cases.created_by')
+            ->leftJoin('users as assignee', 'assignee.id', '=', 'support_cases.assigned_to')
+            ->select('support_cases.*', 'stores.name as store_name', 'creator.name as creator_name', 'assignee.name as assignee_name', DB::raw('(select count(*) from support_case_notes n where n.case_id = support_cases.id) as note_count'));
+        if (in_array($status, ['open', 'in_progress', 'resolved', 'closed'], true)) {
+            $q->where('support_cases.status', $status);
+        }
+        $cases = $q->orderByRaw("case support_cases.status when 'open' then 0 when 'in_progress' then 1 when 'resolved' then 2 else 3 end")->orderByDesc('support_cases.id')->paginate(20, ['*'], 'cases_page')->withQueryString();
+
+        $case = null;
+        $notes = collect();
+        if ($cid = (int) $r->query('case')) {
+            $case = DB::table('support_cases')->where('id', $cid)->first();
+            abort_unless($case, 404);
+            $notes = DB::table('support_case_notes')->where('case_id', $case->id)->orderBy('id')->get();
+        }
+        $staff = DB::table('users')->where('role', 'superadmin')->where('enabled', 1)->orderBy('name')->get(['id', 'name', 'email']);
+
+        return view('admin.support', ['cases' => $cases, 'case' => $case, 'notes' => $notes, 'staff' => $staff, 'status' => $status]);
+    }
+
+    public function adminSupportUpdate(Request $r, int $id)
+    {
+        $this->admin($r);
+        $case = DB::table('support_cases')->where('id', $id)->first();
+        abort_unless($case, 404);
+        $v = $r->validate([
+            'status' => 'required|in:open,in_progress,resolved,closed',
+            'assigned_to' => 'nullable|integer|exists:users,id',
+        ]);
+        DB::table('support_cases')->where('id', $id)->update([
+            'status' => $v['status'],
+            'assigned_to' => $v['assigned_to'] ?? null,
+            'updated_at' => now(),
+        ]);
+        $this->audit($r, 'support.case_'.$v['status'], $case->store_id, (string) $id);
+
+        return back()->with('message', 'Case #'.$id.' updated.');
+    }
+
+    public function adminSupportNote(Request $r, int $id)
+    {
+        $this->admin($r);
+        $case = DB::table('support_cases')->where('id', $id)->first();
+        abort_unless($case, 404);
+        $v = $r->validate(['body' => 'required|string|max:4000']);
+        DB::table('support_case_notes')->insert(['case_id' => $case->id, 'author_id' => $r->user()->id, 'is_staff' => 1, 'body' => trim($v['body']), 'created_at' => now()]);
+        if (in_array($case->status, ['resolved', 'closed'], true)) {
+            DB::table('support_cases')->where('id', $case->id)->update(['status' => 'in_progress', 'updated_at' => now()]);
+        }
+
+        return back()->with('message', 'Reply added.');
     }
 
     private function storesQuery()
@@ -565,10 +696,15 @@ class DashboardController extends Controller
     public function merchantAnalytics(Request $r)
     {
         $s = $this->merchant($r);
+        // Reporting period for top products and the money breakdown:
+        // 7/30/90 days, or 0 for all time.
+        $days = (int) $r->query('days', 30);
+        $days = in_array($days, [7, 30, 90, 0], true) ? $days : 30;
 
         return view('merchant.analytics', [
             'store' => $s,
-            'analytics' => $this->analyticsData($s),
+            'analytics' => $this->analyticsData($s, $days > 0 ? $days : null),
+            'periodDays' => $days,
             'shippingConfigured' => Shipping::configured($s),
         ]);
     }
@@ -583,6 +719,7 @@ class DashboardController extends Controller
             'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(),
             'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(),
             'payouts' => DB::table('settlements')->where('store_id', $s->id)->orderByDesc('id')->limit(10)->get(),
+            'report' => Reporting::forStore($s),
             'shippingConfigured' => Shipping::configured($s),
         ] + $this->paidTotals($s));
     }
@@ -605,14 +742,13 @@ class DashboardController extends Controller
 
     private function paidTotals(object $s): array
     {
-        $row = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->selectRaw('count(*) as paid_count, coalesce(sum(amount),0) as gross, coalesce(sum(commission_amount),0) as commission')->first();
-        $paidTotal = (int) ($row->gross ?? 0);
-        $commissionTotal = (int) ($row->commission ?? 0);
+        // Definitions live in Reporting so screens and exports agree.
+        $r = Reporting::forStore($s);
 
-        return ['paidCount' => (int) ($row->paid_count ?? 0), 'paidTotal' => $paidTotal, 'commissionTotal' => $commissionTotal, 'netTotal' => $paidTotal - $commissionTotal, 'outstandingNet' => Settlement::outstanding($s)['net'], 'settledNet' => Settlement::settledNet($s->id)];
+        return ['paidCount' => $r['orders'], 'paidTotal' => $r['gross'], 'commissionTotal' => $r['commission'], 'netTotal' => $r['net'], 'outstandingNet' => $r['outstanding'], 'settledNet' => $r['settled']];
     }
 
-    private function analyticsData(object $s): array
+    private function analyticsData(object $s, ?int $days = null): array
     {
         $daily = DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('created_at', '>=', now()->subDays(13)->startOfDay())->select(DB::raw('date(created_at) as d'), DB::raw('sum(amount) as t'))->groupBy('d')->pluck('t', 'd');
         $dailyMax = max(1, (int) $daily->max());
@@ -626,7 +762,9 @@ class DashboardController extends Controller
         return [
             'daily' => $daily,
             'bars' => $bars,
-            'top' => $this->topProducts($s->id),
+            'top' => $this->topProducts($s->id, $days),
+            'periodDays' => $days,
+            'breakdown' => Reporting::forStore($s, $days),
             'fulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->select('fulfillment_status', DB::raw('count(*) as c'))->groupBy('fulfillment_status')->pluck('c', 'fulfillment_status'),
             'staleFulfillment' => DB::table('store_orders')->where('store_id', $s->id)->where('payment_status', 'paid')->where('fulfillment_status', '!=', 'fulfilled')->min('created_at'),
             'storefront7d' => (int) DB::table('storefront_stats')->where('store_id', $s->id)->where('day', '>=', now()->subDays(6)->toDateString())->sum('views'),
@@ -658,10 +796,14 @@ class DashboardController extends Controller
         ];
     }
 
-    private function topProducts(int $storeId): array
+    private function topProducts(int $storeId, ?int $days = null): array
     {
         $rows = [];
-        foreach (DB::table('store_orders')->where('store_id', $storeId)->where('payment_status', 'paid')->orderByDesc('id')->limit(200)->get(['items']) as $o) {
+        $q = DB::table('store_orders')->where('store_id', $storeId)->where('payment_status', 'paid');
+        if ($days !== null && $days > 0) {
+            $q->where('created_at', '>=', now()->subDays($days)->startOfDay());
+        }
+        foreach ($q->orderByDesc('id')->limit(200)->get(['items']) as $o) {
             foreach (json_decode((string) $o->items, true) ?: [] as $item) {
                 if (! is_array($item)) {
                     continue;
@@ -1149,12 +1291,16 @@ class DashboardController extends Controller
 
     private function ordersCsv($orders, string $filename, bool $withStore)
     {
-        $headers = ['reference', 'created_at', 'customer_phone', 'email', 'method', 'address', 'delivery_state', 'items', 'item_subtotal', 'discount', 'coupon_code', 'shipping_rate', 'shipping_carrier', 'amount', 'currency', 'payment_status', 'fulfillment_status'];
+        // Same money definitions as Reporting/screens: amount is gross,
+        // discount/shipping_rate are the embedded components, commission is
+        // the snapshotted platform fee and merchant_net = amount − commission.
+        $headers = ['reference', 'created_at', 'customer_phone', 'email', 'method', 'address', 'delivery_state', 'items', 'item_subtotal', 'discount', 'coupon_code', 'shipping_rate', 'shipping_carrier', 'shipping_quoted', 'amount', 'currency', 'commission_bps', 'commission_amount', 'merchant_net', 'settlement_reference', 'payment_status', 'fulfillment_status'];
         if ($withStore) {
             array_unshift($headers, 'store');
         }
+        $settlementRefs = DB::table('settlements')->whereIn('id', $orders->pluck('settlement_id')->filter()->all())->pluck('reference', 'id');
 
-        return response()->streamDownload(function () use ($orders, $headers, $withStore) {
+        return response()->streamDownload(function () use ($orders, $headers, $withStore, $settlementRefs) {
             $out = fopen('php://output', 'w');
             fputcsv($out, $headers);
             foreach ($orders as $o) {
@@ -1166,7 +1312,8 @@ class DashboardController extends Controller
                     $itemTotal += (int) ($i['price'] ?? 0) * $qty;
                     $names[] = ($i['name'] ?? 'Item').' x'.$qty;
                 }
-                $row = [$o->reference, $o->created_at, $o->phone, $o->email, $o->method, $o->address, $o->delivery_state, implode('; ', $names), number_format($itemTotal / 100, 2, '.', ''), number_format(((int) ($o->discount ?? 0)) / 100, 2, '.', ''), $o->coupon_code, $o->shipping_rate !== null ? number_format(((int) $o->shipping_rate) / 100, 2, '.', '') : '', $o->shipping_carrier, number_format(((int) $o->amount) / 100, 2, '.', ''), $o->currency, $o->payment_status, $o->fulfillment_status];
+                $commission = (int) ($o->commission_amount ?? 0);
+                $row = [$o->reference, $o->created_at, $o->phone, $o->email, $o->method, $o->address, $o->delivery_state, implode('; ', $names), number_format($itemTotal / 100, 2, '.', ''), number_format(((int) ($o->discount ?? 0)) / 100, 2, '.', ''), $o->coupon_code, $o->shipping_rate !== null ? number_format(((int) $o->shipping_rate) / 100, 2, '.', '') : '', $o->shipping_carrier, $o->shipping_quoted === null ? '' : ((int) $o->shipping_quoted === 1 ? 'quoted' : 'standard_rate'), number_format(((int) $o->amount) / 100, 2, '.', ''), $o->currency, $o->commission_bps ?? '', number_format($commission / 100, 2, '.', ''), number_format(((int) $o->amount - $commission) / 100, 2, '.', ''), $settlementRefs[$o->settlement_id ?? 0] ?? '', $o->payment_status, $o->fulfillment_status];
                 if ($withStore) {
                     array_unshift($row, $o->store_name ?? '');
                 }

@@ -93,6 +93,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/admin/settlements', [DashboardController::class, 'adminSettlements']);
         Route::get('/admin/deletion-requests', [DashboardController::class, 'adminDeletionRequests']);
         Route::post('/admin/deletion-requests/{id}', [DashboardController::class, 'deletionRequestUpdate']);
+        Route::get('/admin/support', [DashboardController::class, 'adminSupport']);
+        Route::post('/admin/support/{id}', [DashboardController::class, 'adminSupportUpdate']);
+        Route::post('/admin/support/{id}/notes', [DashboardController::class, 'adminSupportNote']);
         Route::post('/admin/settlements', [DashboardController::class, 'settlementPayout']);
         Route::post('/admin/settlements/adjustment', [DashboardController::class, 'settlementAdjust']);
         Route::post('/admin/settlements/{id}/void', [DashboardController::class, 'settlementVoid']);
@@ -150,6 +153,9 @@ Route::middleware('auth')->group(function () {
                     Route::post('/merchant/orders/{id}/tracking', [DashboardController::class, 'orderTracking']);
                     Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
                     Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
+                    Route::get('/merchant/support', [DashboardController::class, 'merchantSupport']);
+                    Route::post('/merchant/support', [DashboardController::class, 'merchantSupportCreate']);
+                    Route::post('/merchant/support/{id}/notes', [DashboardController::class, 'merchantSupportNote']);
                     Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
                     Route::post('/merchant/subscription/cancel-status', [BillingController::class, 'cancelStatus'])->middleware('throttle:10,1');
                 });
