@@ -25,11 +25,14 @@ class StorefrontController extends Controller
 
         $query = Catalog::listing($s);
         if ($q !== '') {
-            $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q).'%';
+            // Mirrors the WhatsApp search: name, description and category on
+            // the product plus the same fields on its variants.
+            $like = '%'.addcslashes($q, '%_\\').'%';
             $query->where(function ($x) use ($like) {
                 $x->where('name', 'like', $like)
                     ->orWhere('description', 'like', $like)
-                    ->orWhereExists(fn ($v) => $v->select(DB::raw(1))->from('products as v')->whereColumn('v.parent_id', 'products.id')->where('v.name', 'like', $like));
+                    ->orWhere('category', 'like', $like)
+                    ->orWhereExists(fn ($v) => $v->select(DB::raw(1))->from('products as v')->whereColumn('v.parent_id', 'products.id')->where(fn ($y) => $y->where('v.name', 'like', $like)->orWhere('v.description', 'like', $like)->orWhere('v.category', 'like', $like)));
             });
         }
         if ($cat !== '') {
@@ -39,9 +42,11 @@ class StorefrontController extends Controller
             $query->where('featured', 1);
         }
 
-        $products = $sort === 'new'
-            ? $query->orderByDesc('created_at')->limit(40)->get()
-            : $query->orderByDesc('featured')->orderByDesc('id')->limit(40)->get();
+        $products = ($sort === 'new'
+            ? $query->orderByDesc('created_at')
+            : $query->orderByDesc('featured')->orderByDesc('id')
+        )->paginate(24, ['*'], 'page')->withQueryString();
+        $catalogEmpty = $products->total() === 0 && ! Catalog::listing($s)->exists();
         $variants = $products->isEmpty() ? collect() : DB::table('products')
             ->where('store_id', $s->id)->whereIn('parent_id', $products->pluck('id')->all())->orderBy('id')->get()->groupBy('parent_id');
 
@@ -86,6 +91,8 @@ class StorefrontController extends Controller
             'cat' => $cat,
             'sort' => $sort,
             'filterUrl' => $filterUrl,
+            'pagination' => $products,
+            'catalogEmpty' => $catalogEmpty,
         ]);
     }
 
@@ -268,33 +275,61 @@ class StorefrontController extends Controller
     }
 
     // Per-store service worker (scope is limited to /s/{store}/ by its URL).
-    // Network-first for pages so prices/stock stay fresh; cache-first for
-    // static assets and product images so browsing survives spotty networks.
+    // Network-first for catalog pages so prices/stock stay fresh; cache-first
+    // for static assets and product images so browsing survives spotty
+    // networks. Only index and product pages may be served offline — cart and
+    // checkout need a live session. The cache name embeds the stylesheet's
+    // mtime so a CSS deploy busts it, and activation only deletes THIS
+    // store's older caches: several stores share the same origin.
     public function serviceWorker(Request $r, string $store)
     {
         $s = $this->store($store);
-        $cache = 'sabicart-store-'.$s->id.'-v1';
-        $precache = json_encode([asset('storefront.css'), asset('branding/sabicart-icon.svg')]);
+        $assetVersion = filemtime(public_path('storefront.css'));
+        $cache = 'sabicart-store-'.$s->id.'-v'.$assetVersion;
+        $precache = json_encode([asset('storefront.css').'?v='.$assetVersion, asset('branding/sabicart-icon.svg')]);
+        $base = '/s/'.Storefront::handle($s).'/';
         $offline = json_encode('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><body style="font-family:system-ui;display:grid;place-items:center;min-height:100vh;text-align:center;padding:20px"><div><h2>You\'re offline</h2><p>Reconnect to keep shopping — your cart is saved on the server.</p></div>');
+        // Injected into cached pages served offline: prices/stock may be stale.
+        $stale = json_encode('<div style="position:fixed;left:0;right:0;bottom:0;background:#7a5b00;color:#fff;font:13px system-ui;text-align:center;padding:8px;z-index:9999">Offline — prices and stock may be out of date.</div>');
 
         $js = <<<JS
 const CACHE = '{$cache}';
+const OWN_PREFIX = 'sabicart-store-{$s->id}-';
 const PRECACHE = {$precache};
 const OFFLINE = {$offline};
+const STALE = {$stale};
+const BASE = '{$base}';
+// Only catalog pages may be served offline: the index and /p/{id} product
+// pages. Cart, checkout and anything else always require the network.
+const offlineOk = p => p === BASE || p === BASE.slice(0, -1) || p.startsWith(BASE + 'p/');
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(OWN_PREFIX) && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   if (e.request.mode === 'navigate') {
+    const ok = offlineOk(url.pathname);
     e.respondWith(fetch(e.request).then(res => {
-      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
+      if (res.ok && ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }
       return res;
-    }).catch(() => caches.match(e.request).then(r => r || new Response(OFFLINE, { headers: { 'Content-Type': 'text/html' } }))));
+    }).catch(() => {
+      if (!ok) return new Response(OFFLINE, { headers: { 'Content-Type': 'text/html' } });
+      return caches.match(e.request).then(r => {
+        if (!r) return new Response(OFFLINE, { headers: { 'Content-Type': 'text/html' } });
+        return r.text().then(html => {
+          const body = html.includes('</body>') ? html.replace('</body>', STALE + '</body>') : html + STALE;
+          const headers = new Headers(r.headers);
+          headers.delete('content-encoding');
+          headers.delete('content-length');
+          headers.set('content-type', 'text/html; charset=utf-8');
+          return new Response(body, { headers });
+        });
+      });
+    }));
     return;
   }
   const cacheable = url.pathname.startsWith('/media/') || url.pathname.includes('storefront.css') || url.pathname.includes('/branding/');

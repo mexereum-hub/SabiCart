@@ -73,12 +73,17 @@
 
     @if (! $cards)
         <div class="sf-empty" id="catalog">
-            <h2>No products found</h2>
-            <p>Try a different search or category.</p>
-            @if ($q !== '' || $cat !== '' || $sort !== '')
-                <a class="sf-btn sf-btn-quiet" href="{{ $shopUrl }}"
-                    >Clear filters</a
-                >
+            @if ($catalogEmpty)
+                <h2>No products yet</h2>
+                <p>This store hasn't added any products to its catalogue.</p>
+            @else
+                <h2>No products found</h2>
+                <p>Try a different search or category.</p>
+                @if ($q !== '' || $cat !== '' || $sort !== '')
+                    <a class="sf-btn sf-btn-quiet" href="{{ $shopUrl }}"
+                        >Clear filters</a
+                    >
+                @endif
             @endif
         </div>
     @else
@@ -90,7 +95,7 @@
             <div class="sf-catalog-heading">
                 <h2 id="sf-catalog-title">Products</h2>
                 <span
-                    >{{ count($cards) }} {{ count($cards) === 1 ? 'item' : 'items' }}</span
+                    >{{ $pagination->firstItem() }}–{{ $pagination->lastItem() }} of {{ $pagination->total() }} {{ $pagination->total() === 1 ? 'item' : 'items' }}</span
                 >
             </div>
             <div
@@ -133,5 +138,22 @@
                 @endforeach
             </div>
         </section>
+        @if ($pagination->hasPages())
+            <nav class="sf-pager" aria-label="Product pages">
+                @if ($pagination->onFirstPage())
+                    <span class="sf-pager-off">← Newer</span>
+                @else
+                    <a href="{{ $pagination->previousPageUrl() }}">← Newer</a>
+                @endif
+                <span
+                    >Page {{ $pagination->currentPage() }} of {{ $pagination->lastPage() }}</span
+                >
+                @if ($pagination->hasMorePages())
+                    <a href="{{ $pagination->nextPageUrl() }}">Older →</a>
+                @else
+                    <span class="sf-pager-off">Older →</span>
+                @endif
+            </nav>
+        @endif
     @endif
 @endsection

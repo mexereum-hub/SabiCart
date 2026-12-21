@@ -579,3 +579,4 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+.sf-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:26px auto 0;max-width:1080px;padding:0 16px;font-size:14px}.sf-pager a{color:var(--sf-brand-ink);font-weight:650;text-decoration:none;padding:8px 12px;border:1px solid #c8d9d0;border-radius:8px;background:#fff}.sf-pager a:hover{border-color:var(--sf-brand)}.sf-pager span{color:var(--sf-muted)}.sf-pager-off{opacity:.45}
