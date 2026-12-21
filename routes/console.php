@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\DigitalFileRetention;
 use App\Services\Health;
 use App\Services\Paystack;
 use App\Services\RenewalReminder;
@@ -40,6 +41,20 @@ Artisan::command('store:work', function () {
 
     return 0;
 })->purpose('Process webhooks, checkout and outbound messages');
+Artisan::command('store:prune-digital-files {--dry-run}', function (DigitalFileRetention $files) {
+    try {
+        $result = $files->prune((bool) $this->option('dry-run'));
+    } catch (Throwable $e) {
+        $this->error($e->getMessage());
+
+        return 1;
+    }
+
+    $action = $this->option('dry-run') ? 'would delete' : 'deleted';
+    $this->info($result['scanned'].' file(s) scanned; '.$result['deleted'].' '.$action.', '.$result['retained'].' retained.');
+
+    return 0;
+})->purpose('Remove digital files not used by current products or active orders');
 Artisan::command('platform:admin', function () {
     if (DB::table('users')->where('role', 'superadmin')->exists()) {
         $this->error('A super administrator already exists.');
@@ -253,3 +268,4 @@ Schedule::command('store:work')->everyMinute()->withoutOverlapping(4);
 Schedule::command('store:reconcile-orders')->hourly()->withoutOverlapping(10);
 Schedule::command('store:renewal-reminders')->dailyAt('08:00');
 Schedule::command('store:cart-recovery')->everyThirtyMinutes();
+Schedule::command('store:prune-digital-files')->dailyAt('03:00')->withoutOverlapping();

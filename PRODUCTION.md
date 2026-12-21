@@ -157,6 +157,13 @@ Follow this first if you are deploying on cPanel/shared hosting. It maps to sect
 - [ ] Confirm jobs do not overlap and monitor the admin **failed webhooks** list.
 - [ ] Know the worker's per-run limits (2 webhook events, 2 checkout inits, 4 outbound messages)
       and watch for backlog on shared hosting.
+- [ ] Digital product uploads are versioned by their stored file path: new orders receive the
+      current upload, and customers keep the version recorded on their order. Replacing a file
+      affects new purchases only; previous buyers do not receive updates automatically. Removing
+      a file does not revoke downloads for paid orders. The scheduled
+      `store:prune-digital-files` command removes only files not referenced by a current product
+      or an order that is not cancelled/refunded; preview manually with
+      `php artisan store:prune-digital-files --dry-run`.
 - [ ] Optional async mode: set `WORKER_QUEUE_ENABLED=true`, keep
       `QUEUE_CONNECTION=database`, then add a second every-minute cron job to drain the worker
       queue (replace the PHP binary and app path):

@@ -361,9 +361,10 @@
                                     name="file"
                                     @if (!$p->file_path) required @endif
                                 /><small
-                                    >{{ $p->file_path ? 'File on record — upload to replace.' : 'Required before this product can be visible.' }}</small
+                                    >{{ $p->file_path ? 'Current file for new purchases: '.basename($p->file_path).'. Replacing it affects new purchases only.' : 'Required before this product can be visible.' }}</small
                                 ></label
                             >
+                            <p class="muted">Replacing the file affects future purchases only; previous buyers keep their purchased version and do not receive updates automatically. Removing the file hides this product but does not revoke existing downloads. Old versions are cleaned up only after no active order references them.</p>
                             @if ($p->file_path)
                                 <label class="check"
                                     ><input
