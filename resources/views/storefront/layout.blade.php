@@ -100,6 +100,17 @@
         </div>
     @endif
 
+    <!-- Festive baubles around the storefront edges -->
+    <div class="xmas-baubles" aria-hidden="true">
+        <div class="bauble bauble-red bauble-top-left"></div>
+        <div class="bauble bauble-green bauble-top-right"></div>
+        <div class="bauble bauble-gold bauble-top"></div>
+        <div class="bauble bauble-red bauble-left"></div>
+        <div class="bauble bauble-green bauble-right"></div>
+        <div class="bauble bauble-gold bauble-bottom-left"></div>
+        <div class="bauble bauble-red bauble-bottom-right"></div>
+        <div class="bauble bauble-green bauble-bottom"></div>
+    </div>
     <footer class="sf-footer">
         <span>{{ $store->name }}</span> · Powered by SabiCart
         <span class="xmas-greeting" aria-hidden="true"
