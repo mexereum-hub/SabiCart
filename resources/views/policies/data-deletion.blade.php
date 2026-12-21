@@ -3,10 +3,21 @@
     <div class="policy-body">
         <p>This page explains how to ask us to delete personal information that {{ config('policies.operator') }} holds about you in connection with SabiCart and the WhatsApp stores operated on it. Requests are handled manually by our team; there is no self-service deletion tool.</p>
 
-        <h2>1. Overview</h2>
+        <h2>1. What information may be deleted</h2>
+        <p>Depending on whether you are a merchant or a shopper, the following may be subject to deletion:</p>
+        <ul>
+            <li>
+                <strong>Merchants:</strong> account details, store name and settings, store address, delivery regions, storefront colour, business registration details (CAC number, registered business name), verification records (including masked BVN reference and verification outcome), shipping weight data, subscription and billing records, and product catalogue data.
+            </li>
+            <li>
+                <strong>Shoppers:</strong> WhatsApp number, cart contents, order and payment status, email address for receipts and digital delivery, delivery address, and conversation state.
+            </li>
+        </ul>
+
+        <h2>2. Overview</h2>
         <p>You can request deletion of your personal information at any time. You can do this by emailing us at the contact address at the bottom of this page, or — if you are a shopper — by contacting the merchant you ordered from in the same WhatsApp conversation you used to order. We will confirm what can be deleted, what we may need to keep, and how the outcome will be communicated.</p>
 
-        <h2>2. If you are a shopper</h2>
+        <h2>3. If you are a shopper</h2>
         <ol>
             <li>
                 Send your request from, or referring to, the WhatsApp number you
@@ -26,7 +37,7 @@
             </li>
         </ol>
 
-        <h2>3. If you are a merchant</h2>
+        <h2>4. If you are a merchant</h2>
         <ol>
             <li>
                 Send your request from the account email address registered to
@@ -46,10 +57,10 @@
             </li>
         </ol>
 
-        <h2>4. Verifying your request</h2>
+        <h2>5. Verifying your request</h2>
         <p>Before deleting anything, we need to confirm that you control the number or account the request relates to. Verification is kept proportionate to the request and may include confirming details already associated with the account. If we cannot verify a request, we may be unable to act on it.</p>
 
-        <h2>5. What we delete and what we may keep</h2>
+        <h2>6. What we delete and what we may keep</h2>
         <p>Where your request is verified, we will delete or anonymise the personal information we hold about you. Some records may need to be retained for a period, including:</p>
         <ul>
             <li>
@@ -67,7 +78,7 @@
             </li>
         </ul>
 
-        <h2>6. Data held by Meta and Paystack</h2>
+        <h2>7. Data held by Meta, Paystack, Korapay and Sendbox</h2>
         <p>Some information is held by third parties rather than by us:</p>
         <ul>
             <li>
@@ -83,10 +94,22 @@
                 Paystack under its own privacy policy, alongside any request to
                 us.
             </li>
+            <li>
+                <strong>Korapay.</strong> Verification records for business
+                (CAC) and individual (BVN) checks are processed through Korapay.
+                Requests about verification data should be made to Korapay under
+                its own privacy policy, alongside any request to us.
+            </li>
+            <li>
+                <strong>Sendbox.</strong> Where calculated delivery rates are
+                enabled, shipment details are processed through Sendbox. Requests
+                about shipment data should be made to Sendbox under its own
+                privacy policy, alongside any request to us.
+            </li>
         </ul>
-        <p>Deleting your data with us does not automatically delete data held by Meta or Paystack.</p>
+        <p>Deleting your data with us does not automatically delete data held by Meta, Paystack, Korapay or Sendbox.</p>
 
-        <h2>7. How long it takes</h2>
+        <h2>8. How long it takes</h2>
         <p>We aim to acknowledge a request promptly and to complete a verified deletion within 30 days. Where a request is complex or affects records we must retain, we will explain the reason and any extension.</p>
     </div>
 @endsection

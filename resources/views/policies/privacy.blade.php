@@ -24,10 +24,10 @@
         </ul>
 
         <h2>2. Information we collect</h2>
-        <p><strong>From merchants and their staff:</strong> your name, email address, WhatsApp number, login and account-activation details, store name and settings, subscription and billing records, and the WhatsApp and payment credentials you connect to your store (which are stored in encrypted form).</p>
+        <p><strong>From merchants and their staff:</strong> your name, email address, WhatsApp number, login and account-activation details, store name and settings, subscription and billing records, and the WhatsApp and payment credentials you connect to your store (which are stored in encrypted form). When you complete store setup we also collect your full store address, the states you deliver to, and your chosen storefront colour. If you register a business, we collect your CAC registration number and registered business name (or, for individuals, your name and BVN-related verification details submitted for Korapay identity verification). Raw BVN numbers are never stored by us — only a masked reference (last four digits) and the verification outcome are retained.</p>
         <p><strong>From shoppers:</strong> your WhatsApp number, the items you add to a cart, order and payment status, the email address you provide for receipts and digital delivery, and — for delivery orders — the delivery address you send in the conversation.</p>
-        <p><strong>Automatically:</strong> conversation state needed to run menus and checkout, message identifiers, outbound messages we send, sessions and necessary cookies used to sign you in and keep the platform secure.</p>
-        <p><strong>From our service providers:</strong> WhatsApp message and delivery events from Meta, and payment, reference and subscription records from Paystack. Provider webhook payloads may contain personal information, and we store them to verify payments and investigate problems. We also keep an operational audit trail of important actions.</p>
+        <p><strong>Automatically:</strong> conversation state needed to run menus and checkout, message identifiers, outbound messages we send, sessions and necessary cookies used to sign you in and keep the platform secure. We also record product shipping weights you set, which are used to calculate delivery rates.</p>
+        <p><strong>From our service providers:</strong> WhatsApp message and delivery events from Meta, and payment, reference and subscription records from Paystack. Provider webhook payloads may contain personal information, and we store them to verify payments and investigate problems. We also keep an operational audit trail of important actions. For business verification we use Korapay's Identity API; verification outcomes, references and masked identifiers are returned to us and stored, but Korapay handles the underlying identity check under its own terms.</p>
 
         <h2>3. How we use information</h2>
         <ul>
@@ -45,6 +45,17 @@
                 secure, and meet legal and accounting obligations.
             </li>
             <li>To diagnose faults and improve how the platform works.</li>
+        <li>
+            To manage orders, including automatically cancelling unpaid pending
+            orders after a set period (currently 25 hours) so stock is released
+            and shoppers are not left waiting indefinitely. You will be
+            notified by message when an order is auto-cancelled.
+        </li>
+        <li>
+            To gate dashboard access: newly created stores must complete store
+            setup (address, delivery regions, storefront colour and business or
+            identity verification) before the merchant workspace is unlocked.
+        </li>
         </ul>
 
         <h2>4. Lawful bases</h2>
@@ -75,13 +86,28 @@
                 <strong>Professional advisers and authorities</strong> — where
                 required by law, or to establish or defend legal claims.
             </li>
+            <li>
+                <strong>Korapay</strong> — for business (CAC) and individual
+                (BVN) identity verification when a merchant completes store
+                setup. The details you submit are sent to Korapay for
+                verification; Korapay processes them under its own privacy
+                policy, and we retain only the verification outcome, reference
+                and masked identifier.
+            </li>
+            <li>
+                <strong>Sendbox</strong> — where a merchant enables calculated
+                delivery rates, shipment details (origin, destination state and
+                parcel weight) are sent to Sendbox to obtain a delivery quote.
+                No personal information beyond what is needed for the quote is
+                shared.
+            </li>
         </ul>
 
         <h2>6. International transfers</h2>
         <p>Our providers (including Meta and Paystack) may process information outside your country. Where information is transferred internationally, we rely on the providers' safeguards, such as standard contractual clauses and their own data-protection commitments.</p>
 
         <h2>7. How long we keep information</h2>
-        <p>We keep personal information for as long as needed to provide the service and for a reasonable period afterwards. Order, payment, subscription, audit and security records may be kept longer to meet accounting, tax, dispute, fraud-prevention and legal requirements. Digital product files and message records are kept while the store is active and for a limited period afterwards. When information is no longer needed, we delete or anonymise it, subject to the retention described in our <a href="/data-deletion">data deletion instructions</a>.</p>
+        <p>We keep personal information for as long as needed to provide the service and for a reasonable period afterwards. Order, payment, subscription, audit and security records may be kept longer to meet accounting, tax, dispute, fraud-prevention and legal requirements. Digital product files and message records are kept while the store is active and for a limited period afterwards. Verification records (including masked BVN references and CAC outcomes) and shipping data are kept while the store is active and for a reasonable period afterwards to support verification audits and delivery-rate calculations. When information is no longer needed, we delete or anonymise it, subject to the retention described in our <a href="/data-deletion">data deletion instructions</a>.</p>
 
         <h2>8. How we protect information</h2>
         <p>We use appropriate technical and organisational measures to protect information, including encryption of stored provider credentials, hashed passwords, access controls that keep each store's data separate, and verification of payments and webhook signatures. No method of transmission or storage is completely secure, so we cannot guarantee absolute security.</p>
