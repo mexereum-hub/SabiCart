@@ -50,8 +50,63 @@ class DashboardController extends Controller
     public function adminHome(Request $r)
     {
         $this->admin($r);
+
+        return view('admin.overview', [
+            'storeCount' => DB::table('stores')->count(),
+            'orders' => DB::table('store_orders')->count(),
+            'paid' => DB::table('store_orders')->where('payment_status', 'paid')->count(),
+            'recentOrders' => DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name')->orderByDesc('store_orders.id')->paginate(5, ['*'], 'orders_page'),
+            'pendingEvents' => DB::table('webhook_events')->where('status', 'pending')->count(),
+            'failedEvents' => DB::table('webhook_events')->where('status', 'failed')->count(),
+            'pendingCheckouts' => $this->pendingCheckoutsQuery(),
+            'failedList' => DB::table('webhook_events')->where('status', 'failed')->select('id', 'kind', 'store_id', 'attempts', 'updated_at')->orderByDesc('id')->paginate(5, ['*'], 'failed_page'),
+            'failedMessages' => DB::table('outbound_messages')->join('stores', 'stores.id', '=', 'outbound_messages.store_id')->where('outbound_messages.status', 'failed')->select('outbound_messages.*', 'stores.name as store_name')->orderByDesc('outbound_messages.id')->paginate(5, ['*'], 'messages_page'),
+        ] + $this->revenueTotals());
+    }
+
+    public function adminStores(Request $r)
+    {
+        $this->admin($r);
+
+        return view('admin.stores', ['stores' => $this->storesQuery()]);
+    }
+
+    public function adminPlans(Request $r)
+    {
+        $this->admin($r);
+
+        return view('admin.plans', ['plans' => DB::table('plans')->orderBy('name')->get()]);
+    }
+
+    public function adminVerification(Request $r)
+    {
+        $this->admin($r);
+
+        return view('admin.verification');
+    }
+
+    public function adminAudit(Request $r)
+    {
+        $this->admin($r);
+
+        return view('admin.audit', ['audit' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')->select('audit_logs.*', 'users.name as actor')->orderByDesc('audit_logs.id')->paginate(10, ['*'], 'audit_page')]);
+    }
+
+    private function storesQuery()
+    {
         $owners = DB::table('users')->select('store_id', DB::raw('min(id) as owner_id'))->where('role', 'merchant')->groupBy('store_id');
         $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as gross_paid'), DB::raw('coalesce(sum(commission_amount),0) as commission_earned'), DB::raw('coalesce(sum(amount - commission_amount),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
+
+        return DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'))->orderByDesc('stores.id')->paginate(10, ['*'], 'stores_page');
+    }
+
+    private function pendingCheckoutsQuery()
+    {
+        return DB::table('billing_attempts')->join('stores', 'stores.id', '=', 'billing_attempts.store_id')->join('plans', 'plans.id', '=', 'billing_attempts.plan_id')->where('billing_attempts.status', 'pending')->select('billing_attempts.*', 'stores.name as store_name', 'plans.name as plan_name')->orderByDesc('billing_attempts.id')->paginate(10, ['*'], 'checkouts_page');
+    }
+
+    private function revenueTotals(): array
+    {
         $subscriptionRevenue = DB::table('billing_attempts')->where('status', 'paid')->select('currency', DB::raw('sum(amount) as total'))->groupBy('currency')->get();
         $commissionRevenue = DB::table('store_orders')->where('payment_status', 'paid')->where('commission_amount', '>', 0)->select('currency', DB::raw('sum(commission_amount) as total'))->groupBy('currency')->get();
         $totals = [];
@@ -65,7 +120,7 @@ class DashboardController extends Controller
             $totalEarnings[] = (object) ['currency' => $currency, 'total' => $total];
         }
 
-        return view('admin', ['stores' => DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'))->orderByDesc('stores.id')->paginate(5, ['*'], 'stores_page'), 'plans' => DB::table('plans')->orderBy('name')->get(), 'orders' => DB::table('store_orders')->count(), 'recentOrders' => DB::table('store_orders')->join('stores', 'stores.id', '=', 'store_orders.store_id')->select('store_orders.id', 'store_orders.reference', 'store_orders.payment_status', 'store_orders.fulfillment_status', 'store_orders.amount', 'store_orders.currency', 'store_orders.created_at', 'stores.name as store_name')->orderByDesc('store_orders.id')->paginate(5, ['*'], 'orders_page'), 'paid' => DB::table('store_orders')->where('payment_status', 'paid')->count(), 'subscriptionRevenue' => $subscriptionRevenue, 'commissionRevenue' => $commissionRevenue, 'totalEarnings' => $totalEarnings, 'pendingEvents' => DB::table('webhook_events')->where('status', 'pending')->count(), 'failedEvents' => DB::table('webhook_events')->where('status', 'failed')->count(), 'pendingCheckouts' => DB::table('billing_attempts')->join('stores', 'stores.id', '=', 'billing_attempts.store_id')->join('plans', 'plans.id', '=', 'billing_attempts.plan_id')->where('billing_attempts.status', 'pending')->select('billing_attempts.*', 'stores.name as store_name', 'plans.name as plan_name')->orderByDesc('billing_attempts.id')->paginate(10, ['*'], 'checkouts_page'), 'failedList' => DB::table('webhook_events')->where('status', 'failed')->select('id', 'kind', 'store_id', 'attempts', 'updated_at')->orderByDesc('id')->paginate(5, ['*'], 'failed_page'), 'failedMessages' => DB::table('outbound_messages')->join('stores', 'stores.id', '=', 'outbound_messages.store_id')->where('outbound_messages.status', 'failed')->select('outbound_messages.*', 'stores.name as store_name')->orderByDesc('outbound_messages.id')->paginate(5, ['*'], 'messages_page'), 'audit' => DB::table('audit_logs')->leftJoin('users', 'users.id', '=', 'audit_logs.actor_id')->select('audit_logs.*', 'users.name as actor')->orderByDesc('audit_logs.id')->paginate(5, ['*'], 'audit_page')]);
+        return ['subscriptionRevenue' => $subscriptionRevenue, 'commissionRevenue' => $commissionRevenue, 'totalEarnings' => $totalEarnings];
     }
 
     public function onboard(Request $r)

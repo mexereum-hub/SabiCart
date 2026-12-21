@@ -64,6 +64,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/account/mfa/confirm', [AccountController::class, 'mfaConfirm'])->middleware('throttle:10,1');
         Route::post('/account/mfa/disable', [AccountController::class, 'mfaDisable'])->middleware('throttle:10,1');
         Route::get('/admin', [DashboardController::class, 'adminHome']);
+        Route::get('/admin/stores', [DashboardController::class, 'adminStores']);
+        Route::get('/admin/plans', [DashboardController::class, 'adminPlans']);
+        Route::get('/admin/verification', [DashboardController::class, 'adminVerification']);
+        Route::get('/admin/audit', [DashboardController::class, 'adminAudit']);
         Route::post('/admin/stores', [DashboardController::class, 'onboard']);
         Route::post('/admin/stores/{id}', [DashboardController::class, 'storeUpdate']);
         Route::post('/admin/stores/{id}/status', [DashboardController::class, 'storeStatus']);

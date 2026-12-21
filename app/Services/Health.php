@@ -50,13 +50,13 @@ class Health
             $out[] = 'Worker heartbeat is stale (last run '.($h['worker_last_run'] ?: 'never recorded').') — check the scheduler/cron.';
         }
         if ($h['webhook_failed']) {
-            $out[] = $h['webhook_failed'].' failed webhook event(s) total, '.$h['webhook_failed_24h'].' in the last 24h — see /admin#failed-events.';
+            $out[] = $h['webhook_failed'].' failed webhook event(s) total, '.$h['webhook_failed_24h'].' in the last 24h — see /admin.';
         }
         if ($h['webhook_pending'] && $h['webhook_oldest_pending'] && Carbon::parse($h['webhook_oldest_pending'])->lt(now()->subMinutes(30))) {
             $out[] = $h['webhook_pending'].' webhook event(s) pending, oldest from '.$h['webhook_oldest_pending'].' — the worker may be stuck.';
         }
         if ($h['messages_failed']) {
-            $out[] = $h['messages_failed'].' WhatsApp message(s) failed permanently — see /admin#failed-messages.';
+            $out[] = $h['messages_failed'].' WhatsApp message(s) failed permanently — see /admin.';
         }
         if ($h['checkouts_pending']) {
             $out[] = $h['checkouts_pending'].' subscription checkout(s) awaiting reconciliation.';
@@ -71,7 +71,7 @@ class Health
             $out[] = $h['subs_expiring_7d'].' subscription(s) expire within 7 days — renewal reminders already go out automatically.';
         }
         if ($h['verifications_pending'] ?? 0) {
-            $out[] = $h['verifications_pending'].' store verification(s) pending manual review — see /admin#stores.';
+            $out[] = $h['verifications_pending'].' store verification(s) pending manual review — see /admin/stores.';
         }
 
         return $out;

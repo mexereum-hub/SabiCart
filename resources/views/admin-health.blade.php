@@ -76,23 +76,19 @@
                 </div>
                 <div>
                     <span>Failed webhook events</span
-                    ><span
-                        ><a href="/admin#failed-events"
-                            >Review &amp; retry</a
-                        ></span
-                    >
+                    ><span><a href="/admin">Review &amp; retry</a></span>
                 </div>
                 <div>
                     <span>Failed WhatsApp messages</span
                     ><span
-                        ><a href="/admin#failed-messages"
+                        ><a href="/admin"
                             >Review &amp; requeue</a
                         ></span
                     >
                 </div>
                 <div>
                     <span>Pending subscription checkouts</span
-                    ><span><a href="/admin#checkouts">Reconcile</a></span>
+                    ><span><a href="/admin">Reconcile</a></span>
                 </div>
                 <div>
                     <span>Stale pending orders</span
@@ -125,7 +121,7 @@
                     ><span>{{ $h['verifications_failed'] ?? 0 }}</span>
                 </div>
             </div>
-            <p><a href="/admin#stores">Review store verification</a> in the dashboard.</p>
+            <p><a href="/admin/stores">Review store verification</a> in the dashboard.</p>
             <p class="muted">A daily digest email is sent to superadmins at 07:00 when any of these signals needs attention.</p>
         </section>
     </div>
