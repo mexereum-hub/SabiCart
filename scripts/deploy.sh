@@ -75,6 +75,23 @@ if [ "$LOCAL" = "$TARGET" ]; then
   exit 0
 fi
 
+# Runtime-managed .gitignore files under storage/ and bootstrap/cache get dirty
+# on shared hosting (chmod -R below flips modes, hosts normalize line endings).
+# They are never real hotfixes — restore them and ignore file-mode noise so they
+# cannot block deploys.
+git_ config core.fileMode false 2>/dev/null || true
+git_ checkout -- \
+  bootstrap/cache/.gitignore \
+  storage/app/.gitignore \
+  storage/app/private/.gitignore \
+  storage/app/public/.gitignore \
+  storage/framework/.gitignore \
+  storage/framework/cache/.gitignore \
+  storage/framework/cache/data/.gitignore \
+  storage/framework/sessions/.gitignore \
+  storage/framework/views/.gitignore \
+  storage/logs/.gitignore 2>/dev/null || true
+
 # Protect local hotfixes: only tracked modifications block a deploy. Untracked
 # runtime files (storage/framework/installed, logs, uploads, vendor) are ignored.
 if [ "$FORCE" != "1" ]; then
