@@ -99,20 +99,41 @@ class Commerce
         return $lines;
     }
 
+    // Shopper-facing fulfillment label for receipts and order lists.
+    private function fulfillmentLabel(?string $status): string
+    {
+        return match ($status) {
+            'packing' => 'Packing',
+            'ready' => 'Ready',
+            'dispatched' => 'On the way',
+            'fulfilled' => 'Fulfilled',
+            'new', '', null => 'Preparing',
+            default => ucfirst((string) $status),
+        };
+    }
+
     private function receipt(object $o): string
     {
-        $lines = ['Payment verified for order '.$o->reference.'.'];
+        $lines = ['✅ Payment confirmed — order '.$o->reference.'.', 'Payment — Paid', 'Order — '.$this->fulfillmentLabel($o->fulfillment_status ?? null)];
+        if ($o->method === 'delivery') {
+            $lines[] = 'Delivery — '.match ($o->fulfillment_status ?? null) {
+                'dispatched' => 'On the way',
+                'fulfilled' => 'Delivered',
+                'ready' => 'Ready for dispatch',
+                default => 'Awaiting dispatch',
+            };
+        } elseif ($o->method === 'pickup') {
+            $s = DB::table('stores')->where('id', $o->store_id)->first();
+            $lines[] = 'Pickup — '.($s->pickup_instructions ?: 'The merchant will confirm details.');
+        } else {
+            $lines[] = 'Delivery — digital download';
+        }
         foreach ($this->downloadLines($o) as $l) {
             $lines[] = $l;
         }if ((int) ($o->discount ?? 0) > 0) {
             $lines[] = 'Discount ('.($o->coupon_code ?? '').'): -'.$this->amount($o->discount, $o->currency);
         }$lines[] = 'Total: '.$this->amount($o->amount, $o->currency);
-        if ($o->method === 'delivery') {
-            $lines[] = 'The merchant will arrange a third-party courier.';
-        }if ($o->method === 'pickup') {
-            $s = DB::table('stores')->where('id', $o->store_id)->first();
-            $lines[] = 'Pickup: '.($s->pickup_instructions ?: 'The merchant will confirm details.');
-        }if ($o->tracking_url) {
+        if ($o->tracking_url) {
             $lines[] = 'Tracking: '.$o->tracking_url;
         }$lines[] = 'Links expire after 24 hours; each asks for your order email or WhatsApp number before downloading. Send STATUS for fresh links. When a physical order is ready, the fulfillment code arrives by email.';
 
@@ -166,6 +187,91 @@ class Commerce
         DB::table('outbound_messages')->insert(['store_id' => $s->id, 'phone' => $phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'list', 'body' => ['text' => $body], 'action' => ['button' => 'Browse products', 'sections' => $sections]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
     }
 
+    // First-contact and MENU/HI greeting: branded welcome with the three
+    // decisions a shopper actually needs — browse, search, order history.
+    private function welcome(object $s, string $phone): void
+    {
+        $this->sendButtons($s->id, $phone, "👋 Welcome to *{$s->name}*\nFind your favourite items and order directly here — or shop on the web: ".Storefront::link($s), [
+            ['type' => 'reply', 'reply' => ['id' => 'shop', 'title' => 'Shop products']],
+            ['type' => 'reply', 'reply' => ['id' => 'searchgo', 'title' => 'Search']],
+            ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],
+        ]);
+        $this->maybeShowAd($s, $phone);
+    }
+
+    // Distinct categories across browseable products. Variants take their
+    // parent's category; uncategorised products land in "Other". Order follows
+    // first appearance in the catalogue.
+    private function categories(object $s): array
+    {
+        $products = $this->browseable($s)->orderBy('id')->get(['id', 'parent_id', 'category']);
+        $parents = $products->pluck('parent_id')->filter()->isEmpty() ? collect() : DB::table('products')->whereIn('id', $products->pluck('parent_id')->filter()->unique())->pluck('category', 'id');
+        $cats = [];
+        foreach ($products as $p) {
+            $cat = trim((string) ($p->parent_id ? ($parents[$p->parent_id] ?? '') : $p->category)) ?: 'Other';
+            $cats[$cat] = true;
+        }
+
+        return array_slice(array_keys($cats), 0, 10);
+    }
+
+    // Category picker: one row per category, capped at WhatsApp's 10 rows.
+    private function shopCategories(object $s, string $phone, array &$state): void
+    {
+        $cats = $this->categories($s);
+        if (! $cats) {
+            $this->send($s->id, $phone, $s->name.' has no products available right now.');
+
+            return;
+        }
+        $state['cats'] = $cats;
+        $rows = [];
+        foreach ($cats as $i => $cat) {
+            $rows[] = ['id' => 'cat:'.$i, 'title' => mb_substr($cat, 0, 24), 'description' => 'Browse '.$cat];
+        }
+        $rows[] = ['id' => 'catall', 'title' => 'All products', 'description' => 'Everything in the store'];
+        $this->sendList($s, $phone, [['title' => 'Categories', 'rows' => $rows]], "🛍️ *Browse {$s->name}*\nChoose a category to explore — or type a product name to search.");
+    }
+
+    // Products inside one category (variant rows carry their parent's
+    // category). Paginates 9 per page with a "More" row.
+    private function categoryProducts(object $s, string $phone, array &$state, int $catIndex, int $page): void
+    {
+        $cats = $state['cats'] ?? [];
+        $cat = $cats[$catIndex] ?? null;
+        if ($cat === null) {
+            $this->menu($s, $phone, 0);
+
+            return;
+        }
+        // Effective category: a variant carries its parent's. "Other" means
+        // no category set on the product (or on the variant's parent).
+        $isOther = $cat === 'Other';
+        $catMatch = fn ($q) => $isOther
+            ? $q->where(fn ($w) => $w->whereNull('category')->orWhere('category', ''))
+            : $q->where('category', $cat);
+        $parentIds = $catMatch(DB::table('products')->where('store_id', $s->id)->whereNull('parent_id'))->pluck('id');
+        $products = $this->browseable($s)
+            ->where(fn ($w) => $w->whereIn('parent_id', $parentIds)->orWhere(function ($x) use ($isOther, $cat) {
+                $x->whereNull('parent_id');
+                $isOther ? $x->where(fn ($y) => $y->whereNull('category')->orWhere('category', '')) : $x->where('category', $cat);
+            }))
+            ->orderByDesc('featured')->orderBy('id')->offset($page * 9)->limit(10)->get();
+        if (! $products->count()) {
+            $this->send($s->id, $phone, 'Nothing in '.$cat.' right now. Choose another category or send MENU.');
+
+            return;
+        }
+        $shown = $products->take(9);
+        $sections = $this->productSections($s, $shown);
+        $state['list_ctx'] = 'cat:'.$catIndex.':'.$page;
+        if ($products->count() > 9) {
+            $sections[count($sections) - 1]['rows'][] = ['id' => 'cat:'.$catIndex.':'.($page + 1), 'title' => 'More in '.$cat];
+        }
+        $this->sendList($s, $phone, $sections, '🛍️ '.$cat."\nTap a product for details, or type a name to search.");
+    }
+
+    // All products, 9 per page — the "All products" / MENU fallback list.
     private function menu(object $s, string $phone, int $page): void
     {
         $products = $this->browseable($s)->orderByDesc('featured')->orderBy('id')->offset($page * 9)->limit(10)->get();
@@ -264,7 +370,7 @@ class Commerce
     private function deliveryCharge(object $s, array $state, string $phone = ''): array
     {
         $flatRate = (int) ($s->delivery_fee ?? 0);
-        if ($state['method'] !== 'delivery') {
+        if (($state['method'] ?? null) !== 'delivery') {
             return ['rate' => 0, 'carrier' => null, 'quoted' => null, 'fallback' => false];
         }
 
@@ -386,9 +492,10 @@ class Commerce
         return $out;
     }
 
-    // Product detail card: photo (if any), name, description, price and stock
-    // hint, then Add to cart / Back / Menu buttons. "Back" returns to whatever
-    // list the shopper came from (tracked in conversation state).
+    // Product detail card: ONE main photo with the full caption (name,
+    // description, price, stock), then a single button row — Add to cart,
+    // More photos (only when a gallery exists) and Back. Extra photos are
+    // sent on demand via photos:{id} instead of flooding the chat upfront.
     private function detail(object $s, string $phone, int $id): void
     {
         $p = $this->browseable($s)->where('id', $id)->first();
@@ -404,22 +511,41 @@ class Commerce
             $lines[] = $p->description;
         }$lines[] = $p->type.' · '.$price.' · '.$stock;
         $detailText = implode("\n", $lines);
+        $urls = $this->images($p);
         $buttons = [
             ['type' => 'reply', 'reply' => ['id' => 'addv:'.$p->id, 'title' => 'Add to cart']],
-            ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']],
-            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
         ];
-        $urls = $this->images($p);
+        if (count($urls) > 1) {
+            $buttons[] = ['type' => 'reply', 'reply' => ['id' => 'photos:'.$p->id, 'title' => 'More photos']];
+        }
+        $buttons[] = ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']];
         if ($urls) {
-            // Photos are the detail card: the first carries the full text, extras
-            // follow as a swipeable sequence, then the buttons.
             $this->sendImage($s->id, $phone, $urls[0], $detailText);
-            foreach (array_slice($urls, 1) as $u) {
-                $this->sendImage($s->id, $phone, $u, $name);
-            }$this->sendButtons($s->id, $phone, $name.' — '.$price.' · '.$stock."\nTap Add to cart, Back or Menu.", $buttons);
+            $this->sendButtons($s->id, $phone, $name.' — '.$price.' · '.$stock."\nTap Add to cart".(count($urls) > 1 ? ', More photos' : '').' or Back.', $buttons);
         } else {
             $this->sendButtons($s->id, $phone, $detailText, $buttons);
         }
+    }
+
+    // Gallery extras on request — up to 3 additional photos per tap.
+    private function photos(object $s, string $phone, int $id): void
+    {
+        $p = $this->browseable($s)->where('id', $id)->first();
+        if (! $p) {
+            $this->send($s->id, $phone, 'Item unavailable. Send MENU.');
+
+            return;
+        }$urls = array_slice($this->images($p), 1, 3);
+        if (! $urls) {
+            $this->send($s->id, $phone, 'No more photos for this item.');
+
+            return;
+        }foreach ($urls as $u) {
+            $this->sendImage($s->id, $phone, $u, ProductName::for($p));
+        }$this->sendButtons($s->id, $phone, 'More photos for '.ProductName::for($p).'.', [
+            ['type' => 'reply', 'reply' => ['id' => 'addv:'.$p->id, 'title' => 'Add to cart']],
+            ['type' => 'reply', 'reply' => ['id' => 'view:'.$p->id, 'title' => 'Back to item']],
+        ]);
     }
 
     public function message(object $s, array $m): void
@@ -457,7 +583,8 @@ class Commerce
                     $lines = ['Your recent orders:'];
                     foreach ($os as $o) {
                         $st = $o->payment_status === 'paid' ? 'Paid' : ($o->payment_status === 'pending' ? 'Awaiting payment' : ucfirst($o->payment_status));
-                        $lines[] = '• '.$o->reference.' — '.$st.' · '.Money::format((int) $o->amount, $o->currency);
+                        $ful = $o->payment_status === 'paid' ? ' · '.$this->fulfillmentLabel($o->fulfillment_status ?? null) : '';
+                        $lines[] = '• '.$o->reference.' — '.$st.$ful.' · '.Money::format((int) $o->amount, $o->currency);
                     } $lines[] = 'Send an order number for full details, or STATUS for the latest.';
                     $this->send($s->id, $phone, implode("\n", $lines));
                 }
@@ -503,11 +630,21 @@ class Commerce
                 }
             } elseif (in_array($cmd, ['menu', 'hi', 'hello', 'start'], true)) {
                 $state['step'] = 'browse';
-                $state['list_ctx'] = 'menu:0';
+                $this->welcome($s, $phone);
+            } elseif ($cmd === 'shop') {
+                $this->shopCategories($s, $phone, $state);
+            } elseif ($cmd === 'catall') {
+                $state['list_ctx'] = 'all:0';
                 $this->menu($s, $phone, 0);
+            } elseif (preg_match('/^cat:(\d{1,2})(?::(\d{1,4}))?$/', $cmd, $match)) {
+                $this->categoryProducts($s, $phone, $state, (int) $match[1], (int) ($match[2] ?? 0));
+            } elseif ($cmd === 'searchgo') {
+                $this->send($s->id, $phone, '🔍 Type a product name, brand or category to search — e.g. "cotton tee" or "sneakers". Send MENU to go back.');
             } elseif (preg_match('/^page:(\d{1,4})$/', $cmd, $match)) {
-                $state['list_ctx'] = 'menu:'.(int) $match[1];
+                $state['list_ctx'] = 'all:'.(int) $match[1];
                 $this->menu($s, $phone, (int) $match[1]);
+            } elseif (preg_match('/^photos:(\d+)$/', $cmd, $match)) {
+                $this->photos($s, $phone, (int) $match[1]);
             } elseif (preg_match('/^view:(\d+)$/', $cmd, $match)) {
                 $this->detail($s, $phone, (int) $match[1]);
             } elseif (preg_match('/^addv?:(\d+)$/', $cmd, $match)) {
@@ -515,44 +652,51 @@ class Commerce
                 if (! $p || ($p->type === 'physical' && $p->stock < 1) || ! $this->parentActive($p)) {
                     $this->send($s->id, $phone, 'Item unavailable. Send MENU.');
                 } elseif ($this->hasVariants($p)) {
-                    $this->send($s->id, $phone, $p->name.' has options — send MENU and choose one.');
+                    $this->send($s->id, $phone, $p->name.' has options — go back and pick a specific size/colour. Each option is listed as its own item.');
                 } else {
                     $state['cart'][$p->id] = min(10, ($state['cart'][$p->id] ?? 0) + 1);
                     $state['step'] = 'browse';
-                    $body = 'Added '.ProductName::for($p).' ×'.$state['cart'][$p->id].'. Cart total: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency).'.';
-                    $buttons = [
+                    // One confirmation message — the worker batches outbound
+                    // sends, so every extra message costs perceived latency.
+                    $this->sendButtons($s->id, $phone, '✅ Added '.ProductName::for($p).' ×'.$state['cart'][$p->id]."\nCart total: ".$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency).'.', [
                         ['type' => 'reply', 'reply' => ['id' => 'cart', 'title' => 'View cart']],
                         ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
-                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
-                    ];
-                    $url = $this->image($p);
-                    if ($url) {
-                        $this->sendImage($s->id, $phone, $url, $body);
-                        $this->sendButtons($s->id, $phone, 'Tap below to continue.', $buttons);
-                    } else {
-                        $this->sendButtons($s->id, $phone, $body, $buttons);
-                    }
+                        ['type' => 'reply', 'reply' => ['id' => 'back', 'title' => 'Back']],
+                    ]);
                 }
             } elseif ($cmd === 'clear') {
                 $state = ['cart' => [], 'step' => 'browse'];
-                $this->send($s->id, $phone, 'Cart cleared. Send MENU.');
+                $this->send($s->id, $phone, 'Cart cleared. Tap Shop products to keep browsing.');
             } elseif ($cmd === 'cart') {
-                $lines = [];
-                foreach ($state['cart'] as $pid => $qty) {
-                    $p = DB::table('products')->where('store_id', $s->id)->where('id', $pid)->where('active', 1)->first();
-                    if ($p) {
-                        $lines[] = ProductName::for($p).' × '.$qty.' — '.$this->amount($p->price * $qty, $s->currency);
+                $this->cartView($s, $phone, $state);
+            } elseif ($cmd === 'editcart') {
+                $this->cartEditor($s, $phone, $state);
+            } elseif (preg_match('/^e:(\d+)$/', $cmd, $m)) {
+                $this->cartItemEditor($s, $phone, $state, (int) $m[1]);
+            } elseif (preg_match('/^(dec|inc|rm):(\d+)$/', $cmd, $m)) {
+                $pid = (int) $m[2];
+                if (isset($state['cart'][$pid])) {
+                    if ($m[1] === 'rm' || ($m[1] === 'dec' && $state['cart'][$pid] <= 1)) {
+                        unset($state['cart'][$pid]);
+                        $this->cartView($s, $phone, $state);
+                    } else {
+                        $state['cart'][$pid] = $m[1] === 'dec' ? $state['cart'][$pid] - 1 : min(10, $state['cart'][$pid] + 1);
+                        $this->cartItemEditor($s, $phone, $state, $pid);
                     }
-                }if (! $lines) {
-                    $this->send($s->id, $phone, 'Your cart is empty. Send MENU.');
                 } else {
-                    $body = implode("\n", $lines).'\nTotal: '.$this->amount($this->cartSubtotal($s, $state['cart']), $s->currency)."\nReply REMOVE <name> to delete, MORE/LESS to change quantity.";
-                    $this->sendButtons($s->id, $phone, $body, [
-                        ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
-                        ['type' => 'reply', 'reply' => ['id' => 'clear', 'title' => 'Clear cart']],
-                        ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
-                    ]);
+                    $this->cartView($s, $phone, $state);
                 }
+            } elseif ($cmd === 'cartdone') {
+                $this->cartView($s, $phone, $state);
+            } elseif ($cmd === 'paynow') {
+                if ($state['step'] !== 'review' || ! $this->cartLines($s, $state['cart'])) {
+                    $this->send($s->id, $phone, 'There is no order to pay for. Tap Shop products to start, or CART to review your cart.');
+                } else {
+                    $this->createOrder($s, $phone, $state);
+                }
+            } elseif ($cmd === 'cancel' && $state['step'] === 'review') {
+                $state['step'] = 'browse';
+                $this->send($s->id, $phone, 'Order cancelled — nothing was charged. Your cart is saved; tap Checkout on your cart to resume, or keep browsing.');
             } elseif (preg_match('/^(remove|less|more)(?:\s+(.{1,60}))?$/', $cmd, $m) && $state['cart']) {
                 $needle = trim((string) ($m[2] ?? ''));
                 $pid = null;
@@ -611,7 +755,15 @@ class Commerce
                         $this->send($s->id, $phone, 'Coupon '.$arg.' cannot be used — '.$why.'.');
                     } else {
                         $state['coupon'] = $c->code;
-                        $this->send($s->id, $phone, 'Coupon '.$c->code.' applied — '.Coupon::describe($c, $s).'. Send CART to review or CHECKOUT to pay.');
+                        // Show the actual saving and the new total immediately —
+                        // same maths the review screen will use.
+                        $pv = $this->orderPreview($s, $state, $phone);
+                        $body = '✅ Coupon '.$c->code.' applied — you save '.$this->amount($pv['discount'], $s->currency).'.';
+                        if ($pv['items']) {
+                            $body .= ' New estimated total: '.$this->amount($pv['total'], $s->currency).' (items '.$this->amount($pv['subtotal'], $s->currency).' + delivery '.$this->amount($pv['charge']['rate'], $s->currency).($pv['discount'] > 0 ? ' − discount '.$this->amount($pv['discount'], $s->currency) : '').').';
+                        }
+                        $body .= ' Tap CART to review or CHECKOUT to continue.';
+                        $this->send($s->id, $phone, $body);
                     }
                 }
             } elseif (preg_match('/^ads(?:\s+(on|off))?$/', $cmd, $m)) {
@@ -637,35 +789,66 @@ class Commerce
                 }
             } elseif ($cmd === 'back') {
                 $state['step'] = 'browse';
-                $ctx = (string) ($state['list_ctx'] ?? 'menu:0');
-                if (str_starts_with($ctx, 'menu:')) {
-                    $this->menu($s, $phone, (int) substr($ctx, 5));
+                $ctx = (string) ($state['list_ctx'] ?? '');
+                if (preg_match('/^cat:(\d{1,2}):(\d{1,4})$/', $ctx, $m)) {
+                    $this->categoryProducts($s, $phone, $state, (int) $m[1], (int) $m[2]);
+                } elseif (preg_match('/^all:(\d{1,4})$/', $ctx, $m)) {
+                    $this->menu($s, $phone, (int) $m[1]);
+                } elseif (str_starts_with($ctx, 'search:') && strlen($ctx) > 7) {
+                    $term = substr($ctx, 7);
+                    $state['list_ctx'] = 'search:'.$term;
+                    $this->search($s, $phone, $term);
                 } else {
-                    $term = str_starts_with($ctx, 'search:') ? substr($ctx, 7) : '';
-                    if ($term !== '') {
-                        $this->search($s, $phone, $term);
-                    } else {
-                        $this->menu($s, $phone, 0);
-                    }
+                    $this->shopCategories($s, $phone, $state);
                 }
             } elseif ($cmd === 'checkout') {
-                if (! $state['cart']) {
-                    $this->send($s->id, $phone, 'Your cart is empty. Send MENU.');
+                if (! $this->cartLines($s, $state['cart'])) {
+                    $this->send($s->id, $phone, 'Your cart is empty. Tap Shop products to start, or type a product name to search.');
+                } elseif ($state['step'] === 'review') {
+                    // Resuming from the review screen — re-show it rather than
+                    // restarting the questions already answered.
+                    $this->showReview($s, $phone, $state);
                 } else {
-                    $physical = DB::table('products')->where('store_id', $s->id)->whereIn('id', array_keys($state['cart']))->where('type', 'physical')->exists();
-                    $state['method'] = $physical ? null : 'digital';
-                    unset($state['address'], $state['delivery_state']);
-                    $state['step'] = $physical ? 'method' : 'email';
-                    $subtotal = $this->cartSubtotal($s, $state['cart']);
-                    $this->send($s->id, $phone, $physical ? 'Reply PICKUP or DELIVERY. Cart: '.$this->amount($subtotal, $s->currency).' + '.$this->deliveryHint($s).' if delivered.' : 'Reply with your email for Paystack checkout. Cart total: '.$this->amount($subtotal, $s->currency).'.');
+                    // Resume straight at review when fulfilment + email + any
+                    // required address are already on file (e.g. after a cart
+                    // edit or a cancelled review).
+                    $haveDetails = ! empty($state['method']) && ! empty($state['email'])
+                        && ($state['method'] !== 'delivery' || (isset($state['address']) && (! Shipping::configured($s) || isset($state['delivery_state']))));
+                    if ($haveDetails) {
+                        $this->showReview($s, $phone, $state);
+                    } else {
+                        $physical = DB::table('products')->where('store_id', $s->id)->whereIn('id', array_keys($state['cart']))->where('type', 'physical')->exists();
+                        $state['method'] = $physical ? null : 'digital';
+                        unset($state['address'], $state['delivery_state']);
+                        $state['step'] = $physical ? 'method' : 'email';
+                        if ($physical) {
+                            $this->askMethod($s, $phone, $state);
+                        } else {
+                            $this->afterMethod($s, $phone, $state);
+                        }
+                    }
                 }
+            } elseif (in_array($cmd, ['pickup', 'delivery'], true) && $state['cart'] && ! in_array($state['step'] ?? 'browse', ['email', 'state', 'address', 'review'], true)) {
+                // Typed PICKUP/DELIVERY (or a stale button tap) with items in
+                // the cart counts as the fulfilment choice.
+                $state['method'] = $cmd;
+                unset($state['address'], $state['delivery_state']);
+                $state['step'] = 'email';
+                $this->afterMethod($s, $phone, $state);
+            } elseif ($state['step'] === 'review') {
+                // Anything typed at the review screen re-shows it — the shopper
+                // always sees exactly what Pay will charge before paying.
+                $this->showReview($s, $phone, $state);
             } elseif ($state['step'] === 'method') {
                 if (in_array($cmd, ['pickup', 'delivery'], true)) {
                     $state['method'] = $cmd;
                     unset($state['address'], $state['delivery_state']);
                     $this->afterMethod($s, $phone, $state);
+                } elseif (in_array($cmd, ['menu', 'cancel'], true)) {
+                    $state['step'] = 'browse';
+                    $this->send($s->id, $phone, 'Checkout paused — your cart is saved. Tap Checkout on your cart to resume, or keep browsing.');
                 } else {
-                    $this->askMethod($s, $phone);
+                    $this->askMethod($s, $phone, $state);
                 }
             } elseif ($state['step'] === 'email') {
                 if (! filter_var($raw, FILTER_VALIDATE_EMAIL) || strlen($raw) > 190) {
@@ -691,7 +874,13 @@ class Commerce
                     } else {
                         $state['delivery_state'] = $picked;
                         $state['step'] = 'address';
-                        $this->send($s->id, $phone, 'Great — we deliver to '.$picked.'. Reply with your full delivery address: street, area and city.');
+                        // Quote now so the shopper sees the fee before typing
+                        // their address — the review screen re-quotes anyway.
+                        $charge = $this->deliveryCharge($s, $state, $phone);
+                        $fee = $charge['rate'] > 0
+                            ? $this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '').(! empty($charge['fallback']) ? ' (standard rate — courier quote unavailable)' : '')
+                            : 'free';
+                        $this->send($s->id, $phone, "✅ We deliver to {$picked}. Delivery fee: {$fee}.\n\nLast step — reply with your full delivery address: street, area and city. We need it so the courier can find you.");
                     }
                 }
             } elseif ($state['step'] === 'address') {
@@ -717,11 +906,11 @@ class Commerce
                             } else {
                                 $state['delivery_state'] = $deliveryState;
                                 $state['address'] = $raw;
-                                $this->createOrder($s, $phone, $state);
+                                $this->showReview($s, $phone, $state);
                             }
                         } else {
                             $state['address'] = $raw;
-                            $this->createOrder($s, $phone, $state);
+                            $this->showReview($s, $phone, $state);
                         }
                     }
                 }
@@ -731,19 +920,20 @@ class Commerce
                     $state['list_ctx'] = 'search:'.$term;
                     $this->search($s, $phone, $term);
                 } else {
-                    $this->send($s->id, $phone, 'Send MENU to browse or type a product name to search. CART to review, CHECKOUT to pay, COUPON CODE for discounts, ORDERS for history, STATUS for your latest order.');
+                    $this->send($s->id, $phone, 'Send MENU for the welcome screen, or type a product name to search. CART reviews your cart, CHECKOUT continues to payment, COUPON CODE applies a discount, ORDERS shows history, STATUS shows your latest order.');
                 }
             }
             DB::table('conversations')->updateOrInsert(['store_id' => $s->id, 'phone' => $phone], ['state' => json_encode($state, JSON_THROW_ON_ERROR), 'last_message_at' => now(), 'updated_at' => now(), 'created_at' => $row->created_at ?? now()]);
         });
     }
 
-    private function askMethod(object $s, string $phone): void
+    private function askMethod(object $s, string $phone, array $state = []): void
     {
-        $this->sendButtons($s->id, $phone, 'How would you like to receive your order?', [
+        $subtotal = $state ? $this->cartSubtotal($s, $state['cart']) : 0;
+        $this->sendButtons($s->id, $phone, 'Step 1 of 3 — how would you like to receive your order?'.($subtotal ? "\nItems total: ".$this->amount($subtotal, $s->currency).' + '.$this->deliveryHint($s).' if delivered.' : ''), [
             ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup']],
             ['type' => 'reply', 'reply' => ['id' => 'delivery', 'title' => 'Delivery']],
-            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Back to menu']],
+            ['type' => 'reply', 'reply' => ['id' => 'cart', 'title' => 'Back to cart']],
         ]);
     }
 
@@ -755,34 +945,36 @@ class Commerce
             $state['step'] = 'email';
             $charge = $this->deliveryCharge($s, $state, $phone);
             $deliveryLine = $state['method'] === 'delivery'
-                ? ' + delivery fee '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '').(! empty($charge['fallback']) ? ' (standard rate — courier quote unavailable)' : '')
-                : '';
-            $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($this->cartSubtotal($s, $state['cart']) + $charge['rate'], $s->currency).$deliveryLine.'.');
+                ? ' + delivery '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '').(! empty($charge['fallback']) ? ' (standard rate — courier quote unavailable)' : '')
+                : ' · pickup — no delivery fee';
+            $this->send($s->id, $phone, 'Step 2 of 3 — reply with your email for your receipt and Paystack checkout. Estimated total: '.$this->amount($this->cartSubtotal($s, $state['cart']) + $charge['rate'], $s->currency).$deliveryLine.'.');
 
             return;
         }
         $this->afterEmail($s, $phone, $state);
     }
 
-    // After email: pickup/digital orders are ready to create; delivery asks
-    // for the shopper's state when the merchant has delivery coverage set.
+    // After email: delivery with coverage asks for state then address; pickup
+    // and digital carts go straight to the final review — the order is only
+    // created when the shopper taps Pay on that screen.
     private function afterEmail(object $s, string $phone, array &$state): void
     {
         if ($state['method'] === 'delivery' && Shipping::configured($s)) {
             $state['step'] = 'state';
             unset($state['delivery_state'], $state['address']);
-            $this->send($s->id, $phone, Shipping::shopperPrompt($s));
+            // Explain WHY the state is needed — it decides coverage and the fee.
+            $this->send($s->id, $phone, 'Step 3 of 3 — we check delivery coverage and the courier fee by state. '.Shipping::shopperPrompt($s));
 
             return;
         }
         if ($state['method'] === 'delivery') {
             $state['step'] = 'address';
             unset($state['delivery_state']);
-            $this->send($s->id, $phone, 'Reply with your full delivery address.');
+            $this->send($s->id, $phone, 'Last step — reply with your full delivery address: street, area and city.');
 
             return;
         }
-        $this->createOrder($s, $phone, $state);
+        $this->showReview($s, $phone, $state);
     }
 
     // Refuse an out-of-coverage delivery before any order exists: keep the
@@ -795,6 +987,193 @@ class Commerce
         $this->sendButtons($s->id, $phone, $body, [
             ['type' => 'reply', 'reply' => ['id' => 'pickup', 'title' => 'Pickup instead']],
             ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+        ]);
+    }
+
+    // Cart line items resolved against the live catalogue (inactive products
+    // drop out). Shared by the cart view, the editor and the order preview.
+    private function cartLines(object $s, array $cart): array
+    {
+        $ids = array_keys($cart);
+        if (! $ids) {
+            return [];
+        }
+        $products = DB::table('products')->where('store_id', $s->id)->whereIn('id', $ids)->get()->keyBy('id');
+        $names = ProductName::map($products->values());
+        $lines = [];
+        foreach ($cart as $pid => $qty) {
+            $p = $products->get($pid);
+            if (! $p || $p->active != 1) {
+                continue;
+            }
+            $lines[] = ['id' => (int) $pid, 'name' => $names[$pid] ?? ProductName::for($p), 'type' => $p->type, 'price' => (int) $p->price, 'qty' => max(1, (int) $qty), 'file_path' => $p->file_path ?? null, 'total' => (int) $p->price * max(1, (int) $qty)];
+        }
+
+        return $lines;
+    }
+
+    // Coupon maths shared by the apply-confirmation, cart view and review:
+    // resolves the code, checks usability and returns the discount on the
+    // eligible item subtotal — never claims a use (createOrder does that).
+    private function couponQuote(object $s, ?string $code, array $items): ?array
+    {
+        if (! $code) {
+            return null;
+        }
+        $c = Coupon::find($s, $code);
+        if (! $c || Coupon::usable($c) !== null) {
+            return null;
+        }
+        $d = Coupon::discountFor($c, Coupon::eligibleSubtotal($c, $items, $s->id));
+
+        return $d > 0 ? ['discount' => $d, 'code' => $c->code, 'id' => $c->id] : null;
+    }
+
+    // Read-only order computation for the review screen: same inputs as
+    // createOrder (items, delivery charge, coupon, ad reward, minimum) but no
+    // writes — no stock decrement, no coupon claim, no order row.
+    private function orderPreview(object $s, array $state, string $phone): array
+    {
+        $items = [];
+        $subtotal = 0;
+        foreach ($this->cartLines($s, $state['cart']) as $l) {
+            $items[] = ['id' => $l['id'], 'name' => $l['name'], 'type' => $l['type'], 'price' => $l['price'], 'quantity' => $l['qty'], 'file_path' => $l['file_path']];
+            $subtotal += $l['total'];
+        }
+        $charge = $this->deliveryCharge($s, $state, $phone);
+        $coupon = $this->couponQuote($s, $state['coupon'] ?? null, $items);
+        $discount = $coupon['discount'] ?? 0;
+        $total = max(0, $subtotal + $charge['rate'] - $discount);
+        $reward = 0;
+        if (($state['method'] ?? null) === 'delivery' && $charge['rate'] > 0) {
+            $reward = Ad::quoteReward($phone, $charge['rate']);
+            $total = max(0, $total - $reward);
+        }
+        $minAmount = max(0, (int) config('services.paystack.min_amount', 10000));
+
+        return ['items' => $items, 'lines' => $this->cartLines($s, $state['cart']), 'subtotal' => $subtotal, 'charge' => $charge, 'coupon' => $coupon, 'discount' => $discount, 'reward' => $reward, 'total' => $total, 'min' => $minAmount, 'below_min' => $total < $minAmount];
+    }
+
+    // Cart view: itemised lines, subtotal, coupon savings, then
+    // Checkout / Edit cart / Menu — no memorised commands needed.
+    private function cartView(object $s, string $phone, array &$state): void
+    {
+        $lines = $this->cartLines($s, $state['cart']);
+        if (! $lines) {
+            $this->send($s->id, $phone, 'Your cart is empty. Tap Shop products to start, or type a product name to search.');
+
+            return;
+        }
+        $body = "🛒 *Your cart*\n";
+        foreach ($lines as $l) {
+            $body .= $l['name']."\n".$l['qty'].' × '.$this->amount($l['price'], $s->currency).' = '.$this->amount($l['total'], $s->currency)."\n";
+        }
+        $subtotal = array_sum(array_column($lines, 'total'));
+        $items = array_map(fn ($l) => ['id' => $l['id'], 'name' => $l['name'], 'type' => $l['type'], 'price' => $l['price'], 'quantity' => $l['qty'], 'file_path' => $l['file_path']], $lines);
+        $coupon = $this->couponQuote($s, $state['coupon'] ?? null, $items);
+        $body .= "\n*Subtotal — ".$this->amount($subtotal, $s->currency).'*';
+        if ($coupon) {
+            $body .= "\nCoupon {$coupon['code']} − ".$this->amount($coupon['discount'], $s->currency).' → '.$this->amount(max(0, $subtotal - $coupon['discount']), $s->currency);
+        }
+        $this->sendButtons($s->id, $phone, $body, [
+            ['type' => 'reply', 'reply' => ['id' => 'checkout', 'title' => 'Checkout']],
+            ['type' => 'reply', 'reply' => ['id' => 'editcart', 'title' => 'Edit cart']],
+            ['type' => 'reply', 'reply' => ['id' => 'menu', 'title' => 'Menu']],
+        ]);
+    }
+
+    // Guided cart editing: a list of items; tapping one opens its quantity
+    // editor (less / add / remove / done) — no REMOVE/MORE/LESS typing.
+    private function cartEditor(object $s, string $phone, array &$state): void
+    {
+        $lines = $this->cartLines($s, $state['cart']);
+        if (! $lines) {
+            $this->cartView($s, $phone, $state);
+
+            return;
+        }
+        $rows = [];
+        foreach (array_slice($lines, 0, 10) as $l) {
+            $rows[] = ['id' => 'e:'.$l['id'], 'title' => mb_substr($l['name'], 0, 24), 'description' => 'Qty '.$l['qty'].' · '.$this->amount($l['total'], $s->currency)];
+        }
+        $this->sendList($s, $phone, [['title' => 'Your cart', 'rows' => $rows]], 'Tap an item to change its quantity.');
+    }
+
+    private function cartItemEditor(object $s, string $phone, array &$state, int $pid): void
+    {
+        $lines = $this->cartLines($s, $state['cart']);
+        $line = collect($lines)->firstWhere('id', $pid);
+        if (! $line) {
+            $this->cartView($s, $phone, $state);
+
+            return;
+        }
+        $rows = [
+            ['id' => 'dec:'.$pid, 'title' => 'Less one', 'description' => 'Qty '.$line['qty'].' → '.max(0, $line['qty'] - 1)],
+            ['id' => 'inc:'.$pid, 'title' => 'Add one', 'description' => 'Qty '.$line['qty'].' → '.min(10, $line['qty'] + 1)],
+            ['id' => 'rm:'.$pid, 'title' => 'Remove item', 'description' => mb_substr($line['name'], 0, 72)],
+            ['id' => 'cartdone', 'title' => 'Done — back to cart', 'description' => 'Review and checkout'],
+        ];
+        $this->sendList($s, $phone, [['title' => mb_substr($line['name'], 0, 24), 'rows' => $rows]], $line['name']."\n".$line['qty'].' × '.$this->amount($line['price'], $s->currency).' = '.$this->amount($line['total'], $s->currency).'. Choose an action.');
+    }
+
+    // Final review before any order exists: itemised totals, fulfilment,
+    // email, then Pay / Edit cart / Cancel. Payment is only prepared after
+    // the shopper explicitly taps Pay — stock, coupon and charge all happen
+    // inside createOrder at that point.
+    private function showReview(object $s, string $phone, array &$state): void
+    {
+        $prev = $this->orderPreview($s, $state, $phone);
+        $state['step'] = 'review';
+        if (! $prev['items']) {
+            $this->send($s->id, $phone, 'Your cart is empty. Tap Shop products to start.');
+
+            return;
+        }
+        $body = "📋 *Review your order*\n";
+        $shown = array_slice($prev['lines'], 0, 6);
+        foreach ($shown as $l) {
+            $body .= $l['name'].' ×'.$l['qty'].' — '.$this->amount($l['total'], $s->currency)."\n";
+        }
+        if (count($prev['lines']) > 6) {
+            $body .= '…and '.(count($prev['lines']) - 6)." more item(s)\n";
+        }
+        $body .= "\nItems — ".$this->amount($prev['subtotal'], $s->currency)."\n";
+        if ($state['method'] === 'delivery') {
+            $rate = $prev['charge']['rate'];
+            $body .= 'Delivery — '.($rate > 0 ? $this->amount($rate, $s->currency).($prev['charge']['carrier'] ? ' via '.$prev['charge']['carrier'] : '').(! empty($prev['charge']['fallback']) ? ' (standard rate)' : '') : 'free')."\n";
+        } else {
+            $body .= "Pickup — no delivery fee\n";
+        }
+        if ($prev['discount'] > 0) {
+            $body .= 'Discount ('.$prev['coupon']['code'].') — −'.$this->amount($prev['discount'], $s->currency)."\n";
+        }
+        if ($prev['reward'] > 0) {
+            $body .= 'Ad reward — −'.$this->amount($prev['reward'], $s->currency)."\n";
+        }
+        $body .= "\n*Total — ".$this->amount($prev['total'], $s->currency)."*\n";
+        $method = $state['method'] ?? null;
+        if ($method === 'delivery') {
+            $body .= 'Deliver to '.($state['delivery_state'] ?? '').($state['address'] ? ' — '.$state['address'] : '')."\n";
+        } elseif ($method === 'pickup') {
+            $body .= 'Pickup from the store'.($s->pickup_instructions ? ' — '.$s->pickup_instructions : '')."\n";
+        } else {
+            $body .= "Digital download — links arrive after payment\n";
+        }
+        $body .= 'Email — '.($state['email'] ?? 'not provided')."\n\nNothing is charged until you tap Pay.";
+        if ($prev['below_min']) {
+            $body .= "\nMinimum order is ".$this->amount($prev['min'], $s->currency).' — add more items first.';
+            $this->sendButtons($s->id, $phone, $body, [
+                ['type' => 'reply', 'reply' => ['id' => 'editcart', 'title' => 'Edit cart']],
+                ['type' => 'reply', 'reply' => ['id' => 'cancel', 'title' => 'Cancel']],
+            ]);
+
+            return;
+        }
+        $this->sendButtons($s->id, $phone, $body, [
+            ['type' => 'reply', 'reply' => ['id' => 'paynow', 'title' => 'Pay now']],
+            ['type' => 'reply', 'reply' => ['id' => 'editcart', 'title' => 'Edit cart']],
+            ['type' => 'reply', 'reply' => ['id' => 'cancel', 'title' => 'Cancel']],
         ]);
     }
 
@@ -836,21 +1215,14 @@ class Commerce
         }
         $charge = $this->deliveryCharge($s, $state, $phone);
         $total = $subtotal + $charge['rate'];
-        $discount = 0;
-        $couponCode = null;
-        $couponId = null;
-        if (! empty($state['coupon'])) {
-            $c = Coupon::find($s, $state['coupon']);
-            if ($c && Coupon::usable($c) !== null) {
-                $c = null;
-            }if ($c) {
-                $discount = Coupon::discountFor($c, Coupon::eligibleSubtotal($c, $items, $s->id));
-                if ($discount > 0) {
-                    $couponCode = $c->code;
-                    $couponId = $c->id;
-                }
-            }
-        }$total = max(0, $total - $discount);
+        // Same coupon maths the review screen showed — couponQuote never
+        // claims a use; the atomic claim happens below once the order will
+        // actually be created.
+        $cq = $this->couponQuote($s, $state['coupon'] ?? null, $items);
+        $discount = $cq['discount'] ?? 0;
+        $couponCode = $cq['code'] ?? null;
+        $couponId = $cq['id'] ?? null;
+        $total = max(0, $total - $discount);
         // Ad reward balance discounts the delivery charge only. quoteReward
         // holds the prefs lock so the quoted credit cannot be double-spent.
         $rewardCredit = 0;
