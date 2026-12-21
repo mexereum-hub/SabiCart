@@ -7,5 +7,5 @@ return [
     'address' => env('POLICY_ADDRESS', ''),
     'jurisdiction' => env('POLICY_JURISDICTION', 'the Federal Republic of Nigeria'),
     'contact_email' => env('POLICY_CONTACT_EMAIL', env('MAIL_FROM_ADDRESS')),
-    'updated' => env('POLICY_UPDATED', '21 December 2026'),
+    'updated' => env('POLICY_UPDATED', '22 December 2026'),
 ];

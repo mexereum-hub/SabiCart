@@ -314,9 +314,10 @@
             @endif
             <p class="muted">Courier booking and tracking are handled outside the app.</p>
             @if (! $isAdmin)
-                <p class="muted" style="
-                        margin-top: 10px;
-                    ">Problem with this order? <a href="/merchant/support?order_ref={{ $o->reference }}">Open a support case</a> — it links straight to {{ $o->reference }}.</p>
+                <p
+                    class="muted"
+                    style="margin-top: 10px"
+                >Problem with this order? <a href="/merchant/support?order_ref={{ $o->reference }}">Open a support case</a> — it links straight to {{ $o->reference }}.</p>
             @endif
         </section>
     </div>

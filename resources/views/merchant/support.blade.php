@@ -128,10 +128,10 @@
                             ></label
                         ><button>Open case</button>
                     </form>
-                    <p class="muted" style="
-                            margin-top: 10px;
-                        ">Tip: open a case straight from an
-                    <a href="/merchant/orders">order</a> using its reference.</p>
+                    <p
+                        class="muted"
+                        style="margin-top: 10px"
+                    >Tip: open a case straight from an <a href="/merchant/orders">order</a> using its reference.</p>
                 @endif
             </section>
         </div>
