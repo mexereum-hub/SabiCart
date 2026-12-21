@@ -9,6 +9,13 @@
         <a class="button" href="#new-product">+ Add product</a>
     </div>
     @include ('merchant._notices')
+    @if (session('duplicate_id'))
+        <div class="notice" style="margin: 10px 0">
+            Product duplicated —
+            <a href="#product-{{ session('duplicate_id') }}">edit the copy</a>
+            to re-upload its photo and digital file.
+        </div>
+    @endif
     <section id="products">
         <div class="section-head">
             <div>

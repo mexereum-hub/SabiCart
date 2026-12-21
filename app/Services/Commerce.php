@@ -253,39 +253,53 @@ class Commerce
     // otherwise the per-state zone fee (explicit merchant pricing wins),
     // otherwise a Sendbox quote when enabled for uncovered states, otherwise
     // the flat delivery_fee.
-    // Returns ['rate' => int (kobo), 'carrier' => string|null].
+    // Returns ['rate' => int (kobo), 'carrier' => string|null,
+    //          'quoted' => 1|0|null, 'fallback' => bool].
+    // 'quoted' is 1 only for a live Sendbox quote, 0 when a Sendbox quote was
+    // expected but unavailable and the flat fee was used instead, and null
+    // when the fee was never quote-based (pickup, zone, flat, free shipping).
+    // 'fallback' marks that last case so the shopper sees an honest label —
+    // checkout is NOT paused on a quoting outage, availability wins, but the
+    // standard rate is disclosed instead of silently charged.
     private function deliveryCharge(object $s, array $state, string $phone = ''): array
     {
         $flatRate = (int) ($s->delivery_fee ?? 0);
         if ($state['method'] !== 'delivery') {
-            return ['rate' => 0, 'carrier' => null];
+            return ['rate' => 0, 'carrier' => null, 'quoted' => null, 'fallback' => false];
         }
 
         // Free-delivery threshold compares against the item subtotal (the fee
         // itself never counts toward it).
         $freeOver = (int) ($s->free_shipping_over ?? 0);
         if ($freeOver > 0 && $this->cartSubtotal($s, $state['cart']) >= $freeOver) {
-            return ['rate' => 0, 'carrier' => 'Free shipping'];
+            return ['rate' => 0, 'carrier' => 'Free shipping', 'quoted' => null, 'fallback' => false];
         }
 
         $destination = $state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''));
         $zone = $this->zoneRate($s, $destination);
         if ($zone !== null) {
-            return ['rate' => $zone, 'carrier' => null];
+            return ['rate' => $zone, 'carrier' => null, 'quoted' => null, 'fallback' => false];
         }
 
         // Merchants may paste their own Sendbox token; when blank the platform
         // token from SENDBOX_SECRET_KEY is used for every store.
         $storeKey = trim((string) ($s->sendbox_key ?? ''));
         if (! $s->sendbox_enabled || ($storeKey === '' && ! Sendbox::configured())) {
-            return ['rate' => $flatRate, 'carrier' => null];
+            return ['rate' => $flatRate, 'carrier' => null, 'quoted' => null, 'fallback' => false];
         }
 
         $origin = Shipping::merchantState($s);
         $weight = $this->cartWeight($s, $state['cart']);
 
         if ($origin === null || $destination === null || $weight <= 0) {
-            return ['rate' => $flatRate, 'carrier' => null];
+            // Sendbox quoting is on but this order lacks what a quote needs
+            // (merchant origin state, destination, or item weights) — fall
+            // back to the flat fee and say so.
+            logger()->warning('sendbox_quote_unavailable', [
+                'store' => $s->id, 'origin' => $origin, 'destination' => $destination, 'weight' => $weight,
+            ]);
+
+            return ['rate' => $flatRate, 'carrier' => null, 'quoted' => 0, 'fallback' => true];
         }
 
         try {
@@ -309,15 +323,17 @@ class Commerce
                 'currency' => $s->currency,
             ], $storeKey !== '' ? $storeKey : null);
 
-            return ['rate' => (int) $quote['amount'], 'carrier' => $quote['carrier']];
+            return ['rate' => (int) $quote['amount'], 'carrier' => $quote['carrier'], 'quoted' => 1, 'fallback' => false];
         } catch (SendboxException $e) {
-            // Rate quote failed — keep the checkout moving with the flat fee.
+            // Rate quote failed — keep the checkout moving with the flat fee
+            // rather than pausing sales during a courier outage, but flag the
+            // fallback so it is disclosed to the shopper and on the order.
             logger()->warning('sendbox_quote_failed', [
                 'store' => $s->id, 'origin' => $origin, 'destination' => $destination,
                 'error' => get_class($e), 'detail' => mb_substr($e->getMessage(), 0, 300),
             ]);
 
-            return ['rate' => $flatRate, 'carrier' => null];
+            return ['rate' => $flatRate, 'carrier' => null, 'quoted' => 0, 'fallback' => true];
         }
     }
 
@@ -739,7 +755,7 @@ class Commerce
             $state['step'] = 'email';
             $charge = $this->deliveryCharge($s, $state, $phone);
             $deliveryLine = $state['method'] === 'delivery'
-                ? ' + delivery fee '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '')
+                ? ' + delivery fee '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '').(! empty($charge['fallback']) ? ' (standard rate — courier quote unavailable)' : '')
                 : '';
             $this->send($s->id, $phone, 'Reply with your email for Paystack checkout. Total: '.$this->amount($this->cartSubtotal($s, $state['cart']) + $charge['rate'], $s->currency).$deliveryLine.'.');
 
@@ -875,7 +891,7 @@ class Commerce
         $commission = Billing::commission($total, $commissionBps);
         $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
         $ref = 'ord'.Str::lower(Str::random(30));
-        $orderId = DB::table('store_orders')->insertGetId(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
+        $orderId = DB::table('store_orders')->insertGetId(['store_id' => $s->id, 'reference' => $ref, 'phone' => $phone, 'email' => $state['email'], 'amount' => $total, 'commission_bps' => $commissionBps, 'commission_amount' => $commission, 'discount' => $discount, 'coupon_code' => $couponCode, 'currency' => $s->currency, 'method' => $state['method'], 'address' => $state['address'] ?? null, 'delivery_state' => $deliveryState, 'shipping_rate' => $state['method'] === 'delivery' ? $charge['rate'] : null, 'shipping_carrier' => $state['method'] === 'delivery' ? ($charge['carrier'] ?? null) : null, 'shipping_quoted' => $state['method'] === 'delivery' ? ($charge['quoted'] ?? null) : null, 'items' => json_encode($items, JSON_THROW_ON_ERROR), 'fulfillment_code' => OrderCode::fresh(), 'created_at' => now(), 'updated_at' => now()]);
         if ($rewardCredit > 0) {
             Ad::redeemReward($phone, $orderId, $rewardCredit);
         }
@@ -884,7 +900,7 @@ class Commerce
         $summary = 'Order '.$ref.' — items '.$this->amount($subtotal, $s->currency);
         if ($state['method'] === 'delivery') {
             $summary .= $charge['rate'] > 0
-                ? ' + delivery '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '')
+                ? ' + delivery '.$this->amount($charge['rate'], $s->currency).($charge['carrier'] ? ' via '.$charge['carrier'] : '').(! empty($charge['fallback']) ? ' (standard rate — courier quote unavailable)' : '')
                 : ' + free delivery';
         }
         if ($discount > 0) {
@@ -893,7 +909,8 @@ class Commerce
         if ($rewardCredit > 0) {
             $summary .= ' − ad reward '.$this->amount($rewardCredit, $s->currency);
         }
-        $summary .= ' = total '.$this->amount($total, $s->currency).'. Preparing secure checkout.';
+        $cancelHours = max(1, (int) config('services.worker.cancel_after_hours', 25));
+        $summary .= ' = total '.$this->amount($total, $s->currency).'. Preparing secure checkout. Your items are reserved for '.$cancelHours.' hours — unpaid orders auto-cancel and release them.';
         $this->sendButtons($s->id, $phone, $summary, [
             ['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']],
             ['type' => 'reply', 'reply' => ['id' => 'orders', 'title' => 'My orders']],

@@ -14,9 +14,12 @@ use App\Services\Money;
 use App\Services\OrderCancel;
 use App\Services\OrderCode;
 use App\Services\OrderItems;
+use App\Services\OrderTransitions;
 use App\Services\Paystack;
+use App\Services\ProviderSubscription;
 use App\Services\Sendbox;
 use App\Services\Settlement;
+use App\Services\SetupProgress;
 use App\Services\Shipping;
 use App\Services\Storefront;
 use App\Services\StorefrontTheme;
@@ -177,13 +180,54 @@ class DashboardController extends Controller
         return back()->with('message', 'Settlement batch voided — its orders are outstanding again.');
     }
 
+    // Account-deletion requests submitted from /account. Fulfilment stays
+    // manual; this queue records ownership and completion status.
+    public function adminDeletionRequests(Request $r)
+    {
+        $this->admin($r);
+        $requests = DB::table('deletion_requests')
+            ->leftJoin('users', 'users.id', '=', 'deletion_requests.user_id')
+            ->leftJoin('stores', 'stores.id', '=', 'deletion_requests.store_id')
+            ->leftJoin('users as handlers', 'handlers.id', '=', 'deletion_requests.handled_by')
+            ->select('deletion_requests.*', 'users.name as user_name', 'stores.name as store_name', 'handlers.name as handler_name')
+            ->orderByRaw("case when deletion_requests.status = 'pending' then 0 else 1 end")
+            ->orderByDesc('deletion_requests.id')
+            ->paginate(20, ['*'], 'deletions_page');
+
+        return view('admin.deletion-requests', ['requests' => $requests]);
+    }
+
+    public function deletionRequestUpdate(Request $r, int $id)
+    {
+        $this->admin($r);
+        $req = DB::table('deletion_requests')->where('id', $id)->first();
+        abort_unless($req, 404);
+        $v = $r->validate([
+            'status' => 'required|in:pending,completed,cancelled',
+            'note' => 'nullable|string|max:1000',
+        ]);
+        if ($req->status === 'completed' && $v['status'] !== 'completed') {
+            return back()->withErrors(['deletion' => 'A completed request cannot be reopened — file a new request if needed.']);
+        }
+        DB::table('deletion_requests')->where('id', $id)->update([
+            'status' => $v['status'],
+            'note' => $v['note'] ?? $req->note,
+            'handled_by' => $v['status'] === 'pending' ? null : $r->user()->id,
+            'handled_at' => $v['status'] === 'pending' ? null : now(),
+            'updated_at' => now(),
+        ]);
+        $this->audit($r, 'deletion_request.'.$v['status'], $req->store_id, (string) $id);
+
+        return back()->with('message', 'Deletion request #'.$id.' marked '.$v['status'].'.');
+    }
+
     private function storesQuery()
     {
         $owners = DB::table('users')->select('store_id', DB::raw('min(id) as owner_id'))->where('role', 'merchant')->groupBy('store_id');
         $balances = DB::table('store_orders')->select('store_id', DB::raw('coalesce(sum(amount),0) as gross_paid'), DB::raw('coalesce(sum(commission_amount),0) as commission_earned'), DB::raw('coalesce(sum(case when settlement_id is null then amount - commission_amount else 0 end),0) as balance_owed'))->where('payment_status', 'paid')->groupBy('store_id');
         $settled = DB::table('settlements')->select('store_id', DB::raw('coalesce(sum(net_kobo),0) as settled_net'))->where('status', 'settled')->groupBy('store_id');
 
-        return DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->leftJoinSub($settled, 'settled', 'settled.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'), DB::raw('coalesce(settled.settled_net,0) as settled_net'))->orderByDesc('stores.id')->paginate(10, ['*'], 'stores_page');
+        return DB::table('stores')->leftJoin('subscriptions', 'stores.id', '=', 'subscriptions.store_id')->leftJoin('plans', 'plans.id', '=', 'subscriptions.plan_id')->leftJoinSub($owners, 'owners', 'owners.store_id', '=', 'stores.id')->leftJoin('users', 'users.id', '=', 'owners.owner_id')->leftJoinSub($balances, 'balances', 'balances.store_id', '=', 'stores.id')->leftJoinSub($settled, 'settled', 'settled.store_id', '=', 'stores.id')->select('stores.*', 'subscriptions.id as subscription_id', 'subscriptions.status as subscription_status', 'subscriptions.cancel_at_period_end', 'subscriptions.provider_cancel_state', 'subscriptions.cancel_requested_at', 'subscriptions.paid_until', 'plans.name as plan_name', 'users.activated_at as owner_activated_at', 'users.email as owner_email', 'users.name as owner_name', 'users.phone as owner_phone', DB::raw('coalesce(balances.balance_owed,0) as balance_owed'), DB::raw('coalesce(balances.commission_earned,0) as commission_earned'), DB::raw('coalesce(balances.gross_paid,0) as gross_paid'), DB::raw('coalesce(settled.settled_net,0) as settled_net'))->orderByDesc('stores.id')->paginate(10, ['*'], 'stores_page');
     }
 
     private function pendingCheckoutsQuery()
@@ -224,9 +268,9 @@ class DashboardController extends Controller
 
             return $ownerId;
         });
-        $code = (new Activation)->issue(User::find($ownerId));
+        $issued = (new Activation)->issue(User::find($ownerId));
 
-        return back()->with('message', 'Store and owner created. Activation code '.$code.' was sent to '.$v['email'].'. Share it if email/WhatsApp delivery is not configured. After activating, the owner completes store setup (address, delivery regions, storefront colour and Korapay verification) before configuring a subscription.');
+        return back()->with('message', 'Store and owner created. Activation code '.$issued['code'].' was sent to '.$v['email'].'. Share it if email/WhatsApp delivery is not configured. After activating, the owner completes store setup (address, delivery regions, storefront colour and Korapay verification) before configuring a subscription.');
     }
 
     public function sendActivation(Request $r, int $id)
@@ -234,10 +278,10 @@ class DashboardController extends Controller
         $this->admin($r);
         $owner = DB::table('users')->where('store_id', $id)->where('role', 'merchant')->first();
         abort_unless($owner, 404);
-        $code = (new Activation)->issue(User::find($owner->id));
+        $issued = (new Activation)->issue(User::find($owner->id));
         $this->audit($r, 'store.activation_sent', $id);
 
-        return back()->with('message', 'New activation code for '.$owner->email.': '.$code.'.');
+        return back()->with('message', 'New activation code for '.$owner->email.': '.$issued['code'].'.');
     }
 
     public function storeUpdate(Request $r, int $id)
@@ -266,10 +310,48 @@ class DashboardController extends Controller
         abort_unless(DB::table('stores')->where('id', $id)->exists(), 404);
         $sub = DB::table('subscriptions')->where('store_id', $id)->first();
         abort_unless($sub, 404);
-        DB::table('subscriptions')->where('id', $sub->id)->update(['status' => 'cancelled', 'cancel_at_period_end' => 0, 'updated_at' => now()]);
-        $this->audit($r, 'subscription.force_cancelled', $id);
+        // Local cancel is immediate; the provider-side disable is tracked as an
+        // open task (provider_cancel_state) that the worker and the sync action
+        // below reconcile against Paystack.
+        $hasCode = ! empty($sub->provider_subscription);
+        DB::table('subscriptions')->where('id', $sub->id)->update([
+            'status' => 'cancelled',
+            'cancel_at_period_end' => 0,
+            'cancel_requested_at' => now(),
+            'provider_cancel_state' => $hasCode ? 'pending' : 'manual',
+            'updated_at' => now(),
+        ]);
+        // Best-effort immediate disable; whatever the outcome, the open state
+        // is reconciled by the worker and the Sync provider action.
+        if ($hasCode) {
+            $remote = ProviderSubscription::disable($sub);
+            if (in_array($remote, ['confirmed', 'failed', 'unknown'], true)) {
+                DB::table('subscriptions')->where('id', $sub->id)->update(['provider_cancel_state' => $remote, 'updated_at' => now()]);
+            }
+        }
+        $this->audit($r, 'subscription.force_cancelled', $id, $hasCode ? 'provider disable attempted' : 'no provider code — disable in Paystack dashboard');
 
-        return back()->with('message', 'Subscription marked cancelled — the merchant loses dashboard access immediately. If Paystack is still billing this subscription, disable it in the Paystack dashboard too.');
+        return back()->with('message', $hasCode
+            ? 'Subscription marked cancelled — the merchant loses dashboard access immediately. Stopping renewals at Paystack is tracked as an open task; use Sync provider to check, or the worker reconciles it automatically.'
+            : 'Subscription marked cancelled — the merchant loses dashboard access immediately. No provider subscription is linked: disable it in the Paystack dashboard manually.');
+    }
+
+    // Admin-triggered reconciliation of an open provider cancellation.
+    public function subscriptionSync(Request $r, int $id)
+    {
+        $this->admin($r);
+        abort_unless(DB::table('stores')->where('id', $id)->exists(), 404);
+        $sub = DB::table('subscriptions')->where('store_id', $id)->first();
+        abort_unless($sub, 404);
+        $state = ProviderSubscription::syncCancel($sub);
+        $this->audit($r, 'subscription.provider_synced', $id, $state);
+
+        return back()->with('message', match ($state) {
+            'confirmed' => 'Paystack confirms renewals are stopped for this subscription.',
+            'pending' => 'Paystack still reports this subscription as billing — the disable has not taken effect yet. Try again later.',
+            'manual', 'no_code' => 'No provider subscription is linked — disable it in the Paystack dashboard manually.',
+            default => 'Could not reach Paystack to check — the task stays open and the worker will retry.',
+        });
     }
 
     public function subscriptionComp(Request $r, int $id)
@@ -444,6 +526,7 @@ class DashboardController extends Controller
             'productTotal' => DB::table('products')->where('store_id', $s->id)->whereNull('parent_id')->count(),
             'shippingConfigured' => Shipping::configured($s),
             'ad' => $ad,
+            'steps' => SetupProgress::steps($r->user(), $s),
         ] + $t);
     }
 
@@ -880,7 +963,7 @@ class DashboardController extends Controller
             }
         }$this->audit($r, 'product.duplicated', $s->id, (string) $id);
 
-        return back()->with('message', 'Duplicated as "'.$copyName.'". Images and digital files are not copied — re-upload them via Edit.');
+        return back()->with('message', 'Duplicated as "'.$copyName.'". Images and digital files are not copied — re-upload them via Edit.')->with('duplicate_id', $newId);
     }
 
     // Stores up to 4 product photos: first becomes the cover (image_path), the
@@ -1109,6 +1192,20 @@ class DashboardController extends Controller
         return back()->with('message', 'Order '.$o->reference.' cancelled'.($released ? ' and stock for '.$released.' item(s) released' : '').'. If the customer pays the old checkout link later, contact support — the payment will not fulfill this order.');
     }
 
+    // Recovery for orders whose Paystack checkout initialization exhausted its
+    // 5-attempt budget: reset the counters so the worker picks the order up
+    // again on the next run. Audit-logged because it re-opens a money path.
+    public function orderRetryCheckout(Request $r, int $id)
+    {
+        $this->admin($r);
+        $o = DB::table('store_orders')->where('id', $id)->first();
+        abort_unless($o && $o->payment_status === 'pending' && ! $o->checkout_url, 404);
+        DB::table('store_orders')->where('id', $o->id)->update(['checkout_attempts' => 0, 'checkout_last_attempt' => null, 'checkout_last_error' => null, 'updated_at' => now()]);
+        $this->audit($r, 'order.checkout_retry', $o->store_id, (string) $o->id.': '.$o->reference);
+
+        return back()->with('message', 'Checkout retry queued for '.$o->reference.' — the worker will try Paystack initialization again on its next run.');
+    }
+
     public function adminOrderShow(Request $r, int $id)
     {
         $this->admin($r);
@@ -1127,20 +1224,12 @@ class DashboardController extends Controller
         $this->admin($r);
         $o = DB::table('store_orders')->where('id', $id)->first();
         abort_unless($o, 404);
-        if (! in_array($o->payment_status, ['paid', 'disputed', 'refund_due'], true)) {
+        if (! OrderTransitions::refundable($o->payment_status)) {
             return back()->withErrors(['order' => 'Only paid, disputed or late-paid orders can be marked refunded.']);
-        }DB::transaction(function () use ($o) {
-            $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
-            if (! $cur || ! in_array($cur->payment_status, ['paid', 'disputed', 'refund_due'], true)) {
-                return;
-            }DB::table('store_orders')->where('id', $o->id)->update(['payment_status' => 'refunded', 'updated_at' => now()]);
-            if ($cur->coupon_code) {
-                DB::table('coupons')->where('store_id', $o->store_id)->where('code', $cur->coupon_code)->where('used_count', '>', 0)->decrement('used_count');
-            }
-            // Return ad-reward shipping credit to the shopper's balance.
-            Ad::releaseOrderCredit($cur);
-        });
-        $this->audit($r, 'order.refunded_marked', $o->store_id, (string) $o->id);
+        }
+        if (! OrderTransitions::refund($o, $r->user()->id, 'marked')) {
+            return back()->withErrors(['order' => 'This order changed state while refunding — refresh and try again.']);
+        }
 
         return back()->with('message', 'Order '.$o->reference.' marked refunded — downloads and WhatsApp updates are locked, and coupon usage was released. Issue the actual refund in Paystack; physical stock is not restocked automatically.');
     }
@@ -1152,10 +1241,10 @@ class DashboardController extends Controller
     {
         $this->admin($r);
         $o = DB::table('store_orders')->where('id', $id)->first();
-        abort_unless($o && $o->payment_status === 'refund_due', 404);
+        abort_unless($o && $o->payment_status === 'refund_due' && OrderTransitions::allowed('refund_due', 'paid'), 404);
         DB::transaction(function () use ($o) {
             $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
-            if (! $cur || $cur->payment_status !== 'refund_due') {
+            if (! $cur || ! OrderTransitions::allowed($cur->payment_status, 'paid')) {
                 return;
             }$update = ['payment_status' => 'paid', 'updated_at' => now()];
             if (empty($cur->fulfillment_code)) {
@@ -1204,7 +1293,7 @@ class DashboardController extends Controller
         $o = DB::table('store_orders')->where('store_id', $s->id)->where('id', $id)->first();
         abort_unless($o, 404);
         $v = $r->validate(['status' => 'required|in:new,packing,ready,dispatched,fulfilled', 'code' => 'nullable|string|max:20']);
-        abort_unless($o->payment_status === 'paid', 422, 'Only paid orders can be fulfilled.');
+        abort_unless(OrderTransitions::fulfillable($o), 422, 'Only paid orders can be fulfilled.');
         $physical = collect(OrderItems::for($o))->contains(fn ($i) => $i['type'] === 'physical');
         if ($v['status'] === 'fulfilled' && $physical && ! OrderCode::matches($o, (string) ($v['code'] ?? ''))) {
             return back()->withErrors(['code' => 'The fulfillment code is incorrect. Ask the customer for the code emailed when the order was marked ready.'])->withInput();

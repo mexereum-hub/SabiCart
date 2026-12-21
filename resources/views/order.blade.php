@@ -90,11 +90,32 @@
                     <strong>Delivery fee</strong
                     ><br />{{ \App\Services\Money::format((int) $o->shipping_rate, $o->currency) }}
                     @if ($o->shipping_carrier) ·{{ $o->shipping_carrier }} @endif
+                    @if ($o->shipping_quoted !== null && (int) $o->shipping_quoted === 0) ·standard
+                    rate (courier quote unavailable) @endif
                 </p>
             @endif
             @if ($isAdmin)
                 <p class="muted">Read-only platform view. The store owner updates fulfillment.</p>
                 @if ($o->payment_status==='pending')
+                    @php ($expiry = \App\Services\OrderTransitions::reservationExpiry($o))
+                    @if ($expiry)
+                        <p class="muted">Stock is reserved until {{ $expiry->format('M j, Y H:i') }} — unpaid orders auto-cancel and release it.</p>
+                    @endif
+                    @if ((int)($o->checkout_attempts ?? 0) >= 5 && ! $o->checkout_url)
+                        <p class="muted"><strong>Checkout could not be prepared.</strong> {{ $o->checkout_last_error ?: 'Paystack initialization failed after 5 attempts.' }} The platform can retry checkout for this order.</p>
+                        <form
+                            method="post"
+                            action="/admin/orders/{{ $o->id }}/retry-checkout"
+                            class="stack"
+                            style="margin-top: 10px"
+                            onsubmit="return confirm('Reset checkout attempts for {{ $o->reference }}? The worker will retry Paystack initialization on its next run.')"
+                        >
+                            @csrf
+                            <button class="quiet" type="submit">
+                                Retry checkout
+                            </button>
+                        </form>
+                    @endif
                     <form
                         method="post"
                         action="/admin/orders/{{ $o->id }}/cancel"
@@ -269,6 +290,13 @@
                     <p class="muted">Fulfillment is locked until payment is verified.</p>
                 @endif
                 @if ($o->payment_status==='pending')
+                    @php ($expiry = \App\Services\OrderTransitions::reservationExpiry($o))
+                    @if ($expiry)
+                        <p class="muted">Stock is reserved until {{ $expiry->format('M j, Y H:i') }} — unpaid orders auto-cancel and release it.</p>
+                    @endif
+                    @if ((int)($o->checkout_attempts ?? 0) >= 5 && ! $o->checkout_url)
+                        <p class="muted"><strong>Checkout could not be prepared.</strong> {{ $o->checkout_last_error ?: 'Paystack initialization failed after 5 attempts.' }} Contact support and we will retry it for you.</p>
+                    @endif
                     <form
                         method="post"
                         action="/merchant/orders/{{ $o->id }}/payment-link"

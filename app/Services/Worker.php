@@ -24,6 +24,15 @@ class Worker
         $stats = ['webhooks_done' => 0, 'checkouts_initialized' => 0, 'messages_sent' => 0, 'messages_expired' => 0, 'orders_cancelled' => 0];
         // Retire ad campaigns whose paid window has elapsed.
         Ad::expireStale();
+        // Reconcile open provider-side subscription cancellations (merchant
+        // cancel timeouts, admin force-cancels) against Paystack's truth.
+        foreach (DB::table('subscriptions')->whereIn('provider_cancel_state', ['pending', 'unknown', 'failed'])->orderBy('id')->limit(10)->get() as $sub) {
+            try {
+                ProviderSubscription::syncCancel($sub);
+            } catch (\Throwable $e) {
+                logger()->warning('subscription_cancel_sync_failed', ['subscription_id' => $sub->id, 'error' => get_class($e)]);
+            }
+        }
         foreach (DB::table('webhook_events')->where('status', 'pending')->orderBy('id')->limit($webhookBatch)->get() as $event) {
             try {
                 $this->event($event);
@@ -52,7 +61,7 @@ class Worker
                 $data = Paystack::request($key, 'POST', '/transaction/initialize', ['email' => $order->email, 'amount' => $order->amount, 'currency' => $order->currency, 'reference' => $order->reference, 'callback_url' => url('/checkout/return')]);
                 $url = Paystack::checkoutUrl($data, $order->reference);
                 DB::transaction(function () use ($order, $url, &$stats) {
-                    $updated = DB::table('store_orders')->where('id', $order->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'updated_at' => now()]);
+                    $updated = DB::table('store_orders')->where('id', $order->id)->whereNull('checkout_url')->where('payment_status', 'pending')->update(['checkout_url' => $url, 'checkout_last_error' => null, 'updated_at' => now()]);
                     if ($updated) {
                         $stats['checkouts_initialized']++;
                         DB::table('outbound_messages')->insert(['store_id' => $order->store_id, 'phone' => $order->phone, 'payload' => json_encode(['type' => 'interactive', 'interactive' => ['type' => 'button', 'body' => ['text' => 'Pay via Paystack: '.$url."\nOrder ".$order->reference.'. Payment must be verified before fulfillment.'], 'action' => ['buttons' => [['type' => 'reply', 'reply' => ['id' => 'status', 'title' => 'Check status']]]]]], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
@@ -61,6 +70,11 @@ class Worker
             } catch (\Throwable $e) {
                 $detail = $e instanceof RequestException && $e->response ? $e->response->status().' '.mb_substr((string) $e->response->body(), 0, 300) : mb_substr($e->getMessage(), 0, 300);
                 logger()->warning('checkout_initialization_failed', ['reference' => $order->reference, 'error' => get_class($e), 'detail' => $detail]);
+                // Persist the reason so the merchant sees why checkout never
+                // opened once the attempt budget is exhausted, and admins can
+                // decide whether a retry is worthwhile.
+                DB::table('store_orders')->where('id', $order->id)->where('payment_status', 'pending')->whereNull('checkout_url')
+                    ->update(['checkout_last_error' => mb_substr($detail, 0, 300), 'updated_at' => now()]);
             }
         }
         // Auto-cancel unpaid pending orders older than the threshold so stock
@@ -181,7 +195,7 @@ class Worker
             $current = DB::table('store_orders')->where('id', $order->id)->lockForUpdate()->first();
             if (! $current) {
                 return;
-            }if ($current->payment_status === 'cancelled') {
+            }if (OrderTransitions::allowed($current->payment_status, 'refund_due')) {
                 // The charge verified but the order was already cancelled
                 // (expiry or manual). Surface it for a refund/fulfillment
                 // decision instead of silently dropping a real payment.
@@ -190,7 +204,7 @@ class Worker
                 DB::table('outbound_messages')->insert(['store_id' => $current->store_id, 'phone' => $current->phone, 'payload' => json_encode(['type' => 'text', 'text' => ['body' => 'Payment for order '.$current->reference.' was received after the order was cancelled. The store will contact you to arrange a refund or fulfillment.']], JSON_THROW_ON_ERROR), 'created_at' => now(), 'updated_at' => now()]);
 
                 return;
-            }if ($current->payment_status !== 'pending') {
+            }if (! OrderTransitions::allowed($current->payment_status, 'paid')) {
                 return;
             }DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'paid', 'updated_at' => now()]);
             $current->payment_status = 'paid';
@@ -433,12 +447,18 @@ class Worker
         }
         $next = null;
         $status = $order->payment_status;
-        if ($event === 'charge.dispute.create' && $status === 'paid') {
+        if ($event === 'charge.dispute.create' && OrderTransitions::allowed($status, 'disputed')) {
             $next = 'disputed';
-        } elseif ($event === 'charge.dispute.remedied' && $status === 'disputed') {
+        } elseif ($event === 'charge.dispute.remedied' && $status === 'disputed' && OrderTransitions::allowed($status, 'paid')) {
             $next = 'paid';
-        } elseif ($event === 'charge.dispute.resolve' && ($d['resolution'] ?? null) === 'merchant-accepted' && $status !== 'refunded') {
-            $next = 'refunded';
+        } elseif ($event === 'charge.dispute.resolve' && ($d['resolution'] ?? null) === 'merchant-accepted') {
+            // Central refund transition: releases coupon usage and ad-reward
+            // credit, and refuses states that cannot be refunded.
+            if (OrderTransitions::refund($order, null, 'dispute')) {
+                $this->audit($order->store_id, 'order.payment_refunded', (string) $order->id);
+            }
+
+            return;
         }
         if ($next !== null && $next !== $status) {
             DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => $next, 'updated_at' => now()]);
@@ -446,8 +466,9 @@ class Worker
         }
     }
 
-    // Refunds: only refund.processed changes state, and only for a fully refunded
-    // paid order. Partial refunds and in-flight statuses are audit-logged for
+    // Refunds: only refund.processed changes state, and only for a fully
+    // refunded order in a refundable state (paid/disputed/refund_due). Partial
+    // refunds and in-flight statuses are audit-logged for
     // manual reconciliation. Non-order references (subscription charges) are
     // audit-logged and left for manual handling.
     private function refundEvent(string $event, array $data, string $key): void
@@ -476,7 +497,7 @@ class Worker
         }
         $order = DB::table('store_orders')->where('reference', $ref)->first();
         $this->audit($order->store_id ?? null, 'payment.refund_processed', $ref.':'.($d['status'] ?? '?'));
-        if (! $order || $order->payment_status !== 'paid') {
+        if (! $order || ! OrderTransitions::refundable($order->payment_status)) {
             return;
         }
         $full = ($d['fully_refunded'] ?? false) || ! isset($d['amount']) || (int) $d['amount'] >= (int) $order->amount;
@@ -485,7 +506,10 @@ class Worker
 
             return;
         }
-        DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'refunded', 'updated_at' => now()]);
-        $this->audit($order->store_id, 'order.payment_refunded', (string) $order->id);
+        // Central refund transition — also releases coupon usage and any
+        // ad-reward shipping credit, matching the admin "mark refunded" path.
+        if (OrderTransitions::refund($order, null, 'provider')) {
+            $this->audit($order->store_id, 'order.payment_refunded', (string) $order->id);
+        }
     }
 }

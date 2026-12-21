@@ -117,7 +117,10 @@
                         >When on, states without a fee above are quoted
                         per-order via Sendbox (cheapest carrier). Requires
                         product weights; uses the platform Sendbox account
-                        unless you paste your own token below.</small
+                        unless you paste your own token below. If a quote can't
+                        be fetched, checkout continues at your flat delivery fee
+                        and the order is marked as a standard rate — shoppers
+                        see that label too.</small
                     ></span
                 ><label class="check"
                     ><input

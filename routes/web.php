@@ -63,6 +63,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/account/mfa/setup', [AccountController::class, 'mfaSetup']);
         Route::post('/account/mfa/confirm', [AccountController::class, 'mfaConfirm'])->middleware('throttle:10,1');
         Route::post('/account/mfa/disable', [AccountController::class, 'mfaDisable'])->middleware('throttle:10,1');
+        Route::post('/account/deletion-request', [AccountController::class, 'requestDeletion'])->middleware('throttle:5,60');
         Route::get('/admin', [DashboardController::class, 'adminHome']);
         Route::get('/admin/stores', [DashboardController::class, 'adminStores']);
         Route::get('/admin/plans', [DashboardController::class, 'adminPlans']);
@@ -73,6 +74,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/stores/{id}/status', [DashboardController::class, 'storeStatus']);
         Route::post('/admin/stores/{id}/activation', [DashboardController::class, 'sendActivation']);
         Route::post('/admin/stores/{id}/subscription/cancel', [DashboardController::class, 'subscriptionForceCancel']);
+        Route::post('/admin/stores/{id}/subscription/sync', [DashboardController::class, 'subscriptionSync']);
         Route::post('/admin/stores/{id}/subscription/comp', [DashboardController::class, 'subscriptionComp']);
         Route::post('/admin/stores/{id}/verification/approve', [DashboardController::class, 'storeApproveVerification']);
         Route::post('/admin/settings/korapay', [DashboardController::class, 'saveKorapay']);
@@ -89,6 +91,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/messages/{id}/retry', [DashboardController::class, 'messageRetry']);
         Route::get('/admin/orders', [DashboardController::class, 'adminOrders']);
         Route::get('/admin/settlements', [DashboardController::class, 'adminSettlements']);
+        Route::get('/admin/deletion-requests', [DashboardController::class, 'adminDeletionRequests']);
+        Route::post('/admin/deletion-requests/{id}', [DashboardController::class, 'deletionRequestUpdate']);
         Route::post('/admin/settlements', [DashboardController::class, 'settlementPayout']);
         Route::post('/admin/settlements/adjustment', [DashboardController::class, 'settlementAdjust']);
         Route::post('/admin/settlements/{id}/void', [DashboardController::class, 'settlementVoid']);
@@ -96,12 +100,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/admin/orders/{id}', [DashboardController::class, 'adminOrderShow']);
         Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
         Route::post('/admin/orders/{id}/cancel', [DashboardController::class, 'orderCancel']);
+        Route::post('/admin/orders/{id}/retry-checkout', [DashboardController::class, 'orderRetryCheckout']);
         Route::post('/admin/orders/{id}/refund', [DashboardController::class, 'orderRefund']);
         Route::post('/admin/orders/{id}/honor', [DashboardController::class, 'orderHonorLatePayment']);
         Route::post('/admin/orders/{id}/receipt', [DashboardController::class, 'orderReceiptSend']);
         Route::post('/admin/orders/{id}/links', [DashboardController::class, 'orderLinksSend']);
         Route::get('/activate', [ActivationController::class, 'form'])->name('activate');
         Route::post('/activate', [ActivationController::class, 'verify'])->middleware('throttle:5,1');
+        Route::post('/activate/resend', [ActivationController::class, 'resend'])->middleware('throttle:5,60');
         Route::middleware('activated')->group(function () {
             Route::get('/merchant/onboarding', [OnboardingController::class, 'form'])->name('onboarding');
             Route::post('/merchant/onboarding', [OnboardingController::class, 'save'])->middleware('throttle:20,1');
@@ -145,6 +151,7 @@ Route::middleware('auth')->group(function () {
                     Route::post('/merchant/orders/{id}/proof', [DashboardController::class, 'orderProof']);
                     Route::post('/merchant/orders/{id}/payment-link', [DashboardController::class, 'orderPaymentLink']);
                     Route::post('/merchant/subscription/cancel', [BillingController::class, 'cancel']);
+                    Route::post('/merchant/subscription/cancel-status', [BillingController::class, 'cancelStatus'])->middleware('throttle:10,1');
                 });
             });
         });
