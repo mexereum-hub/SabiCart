@@ -1,3 +1,4 @@
+@php ($festive = \App\Services\Festive::workspace())
 <!doctype html>
 <html lang="en">
 <head>
@@ -15,13 +16,15 @@
         rel="stylesheet"
         href="{{ asset('app.css') }}?v={{ filemtime(public_path('app.css')) }}"
     />
-    <link
-        rel="stylesheet"
-        href="{{ asset('xmas.css') }}?v={{ filemtime(public_path('xmas.css')) }}"
-    />
+    @if ($festive)
+        <link
+            rel="stylesheet"
+            href="{{ asset('xmas.css') }}?v={{ filemtime(public_path('xmas.css')) }}"
+        />
+    @endif
     @stack ('head')
 </head>
-<body>
+<body @class (['seasonal-workspace' => $festive])>
     <header class="top">
         <a
             class="brand"
@@ -112,15 +115,10 @@
                 @endif
             </nav>
             Design by Kobolabs Limited and Creativemexy Solutions
-            <span class="xmas-greeting" aria-hidden="true"
-                >❄ Season's greetings</span
-            >
+            @if ($festive)
+                <span class="seasonal-greeting"> · Season's greetings</span>
+            @endif
         </div>
     </footer>
-    <canvas class="xmas-snow" aria-hidden="true"></canvas>
-    <script
-        src="{{ asset('xmas.js') }}?v={{ filemtime(public_path('xmas.js')) }}"
-        defer
-    ></script>
 </body>
 </html>

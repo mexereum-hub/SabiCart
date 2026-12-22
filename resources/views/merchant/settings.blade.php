@@ -153,7 +153,23 @@
                 />
                 Enable ads on my dashboard</label
             >
-            ><label
+            <div class="field-wide">
+                <input type="hidden" name="festive_enabled" value="0" />
+                <label class="check">
+                    <input
+                        type="checkbox"
+                        name="festive_enabled"
+                        value="1"
+                        @checked (old('festive_enabled', $store->festive_enabled ?? true))
+                    />
+                    Enable seasonal storefront styling
+                </label>
+                <small
+                    >Shows a seasonal greeting and optional effects during the
+                    festive period.</small
+                >
+            </div>
+            <label
                 >Your state<select name="state">
                     <option value="">Not set — deliver to every state</option>
                     @foreach ($statesList as $st)

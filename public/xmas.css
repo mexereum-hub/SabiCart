@@ -1,121 +1,94 @@
-/* SabiCart festive season accents — snow canvas + light christmas touches.
-   Brand colours are untouched; these only add the snow layer, a thin
-   festive rule under headers and a footer greeting. */
-
-.xmas-snow {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2147483000;
+/* Seasonal accents stay within the existing brand system. */
+.seasonal-workspace .top,
+.seasonal-storefront .sf-header {
+    border-top: 3px solid #b9914e;
 }
-
-/* Thin red→green festive rule along the top of the app shell header. */
-.top {
-  border-top: 3px solid transparent;
-  border-image: linear-gradient(
-      90deg,
-      #c8102e 0%,
-      #1f7a3d 28%,
-      #f4f1de 50%,
-      #1f7a3d 72%,
-      #c8102e 100%
-    )
-    1;
+.seasonal-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    overflow: hidden;
+    margin: 14px 0 20px;
+    padding: 16px 20px;
+    border: 1px solid #e7d5ae;
+    border-radius: 14px;
+    background: linear-gradient(115deg, #fffaf0, #f4f4e8);
+    color: #374d3c;
 }
-
-/* Same idea for the storefront header — sits above the brand colour bar. */
-.sf-header {
-  box-shadow: inset 0 3px 0 -1px rgba(200, 16, 46, 0.85),
-    inset 0 4px 0 -1px rgba(31, 122, 61, 0.85);
+.seasonal-banner small {
+    display: block;
+    color: #75571d;
+    font-size: 0.73rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
 }
-
-.xmas-greeting {
-  opacity: 0.75;
-  letter-spacing: 0.02em;
+.seasonal-banner strong {
+    display: block;
+    margin-top: 3px;
+    font-size: 1.15rem;
+    line-height: 1.35;
 }
-
-/* --- Christmas baubles around the storefront --- */
-.xmas-baubles {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 2000;
-  overflow: hidden;
+.seasonal-banner p {
+    margin: 4px 0 0;
+    font-size: 0.9rem;
 }
-
-.bauble {
-  position: absolute;
-  border-radius: 50%;
-  border: 3px solid rgba(255, 255, 255, 0.55);
-  box-shadow:
-    0 0 0 3px rgba(0, 0, 0, 0.12),
-    inset 0 2px 4px rgba(255, 255, 255, 0.6),
-    inset -2px -2px 4px rgba(0, 0, 0, 0.25);
-  background: radial-gradient(
-    circle at 35% 35%,
-    rgba(255, 255, 255, 0.5) 0%,
-    transparent 45%
-  );
-  will-change: transform;
+.seasonal-banner-art {
+    flex: 0 0 76px;
+    width: 76px;
+    height: 68px;
 }
-
-/* Bauble colours */
-.bauble-red   { background-color: #c8102e; box-shadow: inset -2px -2px 6px rgba(0,0,0,0.35), inset 0 2px 4px rgba(255,255,255,0.6); }
-.bauble-green { background-color: #1f7a3d; box-shadow: inset -2px -2px 6px rgba(0,0,0,0.35), inset 0 2px 4px rgba(255,255,255,0.6); }
-.bauble-gold  { background-color: #f4b400; box-shadow: inset -2px -2px 6px rgba(0,0,0,0.35), inset 0 2px 4px rgba(255,255,255,0.6); }
-
-/* Sizes */
-.bauble-top-left, .bauble-top-right, .bauble-bottom-left, .bauble-bottom-right { width: 22px; height: 22px; }
-.bauble-top, .bauble-bottom { width: 18px; height: 18px; }
-.bauble-left, .bauble-right { width: 20px; height: 20px; }
-
-/* Edge positions */
-.bauble-top-left   { top: 12px; left: 12px; }
-.bauble-top-right  { top: 12px; right: 12px; }
-.bauble-top        { top: 10px; left: 50%; transform: translateX(-50%); }
-.bauble-left       { top: 50%; left: 10px; transform: translateY(-50%); }
-.bauble-right      { top: 50%; right: 10px; transform: translateY(-50%); }
-.bauble-bottom-left  { bottom: 90px; left: 12px; }
-.bauble-bottom-right { bottom: 90px; right: 12px; }
-.bauble-bottom       { bottom: 85px; left: 50%; transform: translateX(-50%); }
-
-/* Gentle floating animations — staggered so they don't move in unison */
-@keyframes bauble-float-1 {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(-4px, -6px) rotate(3deg); }
-  66% { transform: translate(4px, 4px) rotate(-3deg); }
+.seasonal-snow {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 5;
 }
-@keyframes bauble-float-2 {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(6px, -4px) rotate(-4deg); }
-  66% { transform: translate(-6px, 5px) rotate(4deg); }
+.seasonal-controls {
+    margin-top: 10px;
+    color: inherit;
+    font-size: 0.85rem;
 }
-@keyframes bauble-float-3 {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(-5px, 5px) rotate(2deg); }
-  66% { transform: translate(5px, -5px) rotate(-2deg); }
+.seasonal-controls summary {
+    width: fit-content;
+    cursor: pointer;
+    font-weight: 600;
 }
-@keyframes bauble-float-4 {
-  0%, 100% { transform: translate(0, 0) rotate(0deg); }
-  33% { transform: translate(3px, 7px) rotate(-5deg); }
-  66% { transform: translate(-3px, -7px) rotate(5deg); }
+.seasonal-controls-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
 }
-
-.bauble-top-left   { animation: bauble-float-1 5s ease-in-out infinite; }
-.bauble-top-right  { animation: bauble-float-2 6s ease-in-out infinite; }
-.bauble-top        { animation: bauble-float-3 5.5s ease-in-out infinite; }
-.bauble-left       { animation: bauble-float-4 6.5s ease-in-out infinite; }
-.bauble-right      { animation: bauble-float-1 7s ease-in-out infinite; }
-.bauble-bottom-left  { animation: bauble-float-2 5.8s ease-in-out infinite; }
-.bauble-bottom-right { animation: bauble-float-3 6.2s ease-in-out infinite; }
-.bauble-bottom       { animation: bauble-float-4 5.3s ease-in-out infinite; }
-
-/* Reduce motion: stop bauble animation for users who prefer less motion */
+.seasonal-controls button {
+    border: 1px solid #b6c2ba;
+    border-radius: 8px;
+    background: #fff;
+    color: #24392d;
+    padding: 7px 12px;
+    font: inherit;
+    cursor: pointer;
+}
+.seasonal-controls button[aria-pressed="true"] {
+    border-color: #467455;
+    background: #e8f1e9;
+}
+.seasonal-controls button:focus-visible,
+.seasonal-controls summary:focus-visible {
+    outline: 2px solid #476c51;
+    outline-offset: 3px;
+}
+.seasonal-controls button:disabled {
+    opacity: 0.65;
+    cursor: default;
+}
+@media (max-width: 480px) {
+    .seasonal-banner { padding: 13px 14px; gap: 8px; }
+    .seasonal-banner-art { flex-basis: 52px; width: 52px; height: 52px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .bauble { animation: none !important; }
-  .xmas-snow { display: none !important; }
+    .seasonal-snow { display: none !important; }
 }

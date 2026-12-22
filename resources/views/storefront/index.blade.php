@@ -16,6 +16,10 @@
         <a class="sf-btn sf-profile-cta" href="#catalog">Browse products</a>
     </section>
 
+    @if (\App\Services\Festive::active($store))
+        @include ('storefront._seasonal-banner')
+    @endif
+
     <form class="sf-search" method="get" action="{{ $shopUrl }}" role="search">
         <label class="sf-sr" for="sf-q">Search products</label>
         <input

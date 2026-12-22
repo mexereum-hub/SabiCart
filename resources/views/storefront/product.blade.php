@@ -110,7 +110,9 @@
                                         max="{{ $option['max'] }}"
                                         inputmode="numeric"
                                 /></label>
-                                <button class="sf-btn">Add</button>
+                                <button class="sf-btn" data-seasonal-chime>
+                                    Add
+                                </button>
                             </form>
                         @endforeach
                     </div>
@@ -138,7 +140,9 @@
                             max="{{ $max }}"
                             inputmode="numeric"
                     /></label>
-                    <button class="sf-btn sf-btn-lg">Add to cart</button>
+                    <button class="sf-btn sf-btn-lg" data-seasonal-chime>
+                        Add to cart
+                    </button>
                 </form>
             @else
                 <p class="sf-empty-inline">This product is sold out. Check back soon.</p>

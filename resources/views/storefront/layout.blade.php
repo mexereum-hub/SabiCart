@@ -1,3 +1,4 @@
+@php ($festive = \App\Services\Festive::active($store))
 <!doctype html>
 <html lang="en">
 <head>
@@ -27,10 +28,12 @@
         rel="stylesheet"
         href="{{ asset('storefront.css') }}?v={{ filemtime(public_path('storefront.css')) }}"
     />
-    <link
-        rel="stylesheet"
-        href="{{ asset('xmas.css') }}?v={{ filemtime(public_path('xmas.css')) }}"
-    />
+    @if ($festive)
+        <link
+            rel="stylesheet"
+            href="{{ asset('xmas.css') }}?v={{ filemtime(public_path('xmas.css')) }}"
+        />
+    @endif
     <style>
         :root {
             --sf-brand: {{ $sfTheme['brand'] }};
@@ -42,7 +45,10 @@
     </style>
     @stack ('head')
 </head>
-<body>
+<body
+    @class (['seasonal-storefront' => $festive])
+    @if ($festive) data-seasonal-scope="store-{{ $store->id }}" @endif
+>
     <header class="sf-header">
         <div class="sf-header-in">
             <a class="sf-brand" href="{{ $shopUrl }}">
@@ -100,28 +106,22 @@
         </div>
     @endif
 
-    <!-- Festive baubles around the storefront edges -->
-    <div class="xmas-baubles" aria-hidden="true">
-        <div class="bauble bauble-red bauble-top-left"></div>
-        <div class="bauble bauble-green bauble-top-right"></div>
-        <div class="bauble bauble-gold bauble-top"></div>
-        <div class="bauble bauble-red bauble-left"></div>
-        <div class="bauble bauble-green bauble-right"></div>
-        <div class="bauble bauble-gold bauble-bottom-left"></div>
-        <div class="bauble bauble-red bauble-bottom-right"></div>
-        <div class="bauble bauble-green bauble-bottom"></div>
-    </div>
+    @if ($festive)
+        <canvas class="seasonal-snow" aria-hidden="true" hidden></canvas>
+    @endif
     <footer class="sf-footer">
         <span>{{ $store->name }}</span> · Powered by SabiCart
-        <span class="xmas-greeting" aria-hidden="true"
-            >❄ Season's greetings</span
-        >
+        @if ($festive)
+            <span class="seasonal-greeting"> · Season's greetings</span>
+            @include ('storefront._seasonal-controls')
+        @endif
     </footer>
-    <canvas class="xmas-snow" aria-hidden="true"></canvas>
-    <script
-        src="{{ asset('xmas.js') }}?v={{ filemtime(public_path('xmas.js')) }}"
-        defer
-    ></script>
+    @if ($festive)
+        <script
+            src="{{ asset('xmas.js') }}?v={{ filemtime(public_path('xmas.js')) }}"
+            defer
+        ></script>
+    @endif
     <script>
         if ("serviceWorker" in navigator) {
             window.addEventListener("load", function () {
