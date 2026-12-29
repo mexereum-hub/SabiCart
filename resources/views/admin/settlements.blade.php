@@ -101,6 +101,118 @@
     <section>
         <div class="section-head">
             <div>
+                <h2>Withdrawal requests</h2>
+                <p>Merchant-initiated payouts. Pay with the bank transfer reference, or reject to release the orders back to the merchant.</p>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Store</th>
+                        <th>Requested by</th>
+                        <th>Orders</th>
+                        <th>Gross</th>
+                        <th>Fee</th>
+                        <th>Transfer amount</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @forelse ($withdrawalRequests as $wr)
+                        <tr>
+                            <td><strong>{{ $wr->id }}</strong></td>
+                            <td>{{ $wr->store_name }}</td>
+                            <td>{{ $wr->requester ?? '—' }}</td>
+                            <td>{{ $wr->order_count }}</td>
+                            <td>
+                                {{ \App\Services\Money::format((int) $wr->gross_kobo, $wr->currency) }}
+                            </td>
+                            <td>
+                                {{ \App\Services\Money::format((int) $wr->fee_kobo, $wr->currency) }}
+                            </td>
+                            <td>
+                                <strong
+                                    >{{ \App\Services\Money::format((int) $wr->net_kobo, $wr->currency) }}</strong
+                                >
+                            </td>
+                            <td>
+                                <span
+                                    class="badge {{ $wr->status === 'paid' ? 'badge-success' : ($wr->status === 'pending' ? 'badge-warning' : 'badge-muted') }}"
+                                    >{{ ucfirst($wr->status) }}</span
+                                >
+                                @if ($wr->rejection_reason)
+                                    <small
+                                        >{{ \Illuminate\Support\Str::limit($wr->rejection_reason, 60) }}</small
+                                    >
+                                @endif
+                                @if ($wr->external_reference)
+                                    <small
+                                        ><code
+                                            >{{ $wr->external_reference }}</code
+                                        ></small
+                                    >
+                                @endif
+                            </td>
+                            <td>
+                                @if ($wr->status === 'pending')
+                                    <form
+                                        method="post"
+                                        action="/admin/withdrawals/{{ $wr->id }}/pay"
+                                        class="inline-form"
+                                    >
+                                        @csrf
+                                        <input
+                                            name="external_reference"
+                                            placeholder="Transfer ref"
+                                            required
+                                            maxlength="120"
+                                        />
+                                        <button class="quiet" type="submit">
+                                            Mark paid
+                                        </button>
+                                    </form>
+                                    <form
+                                        method="post"
+                                        action="/admin/withdrawals/{{ $wr->id }}/reject"
+                                        class="inline-form"
+                                        onsubmit="
+                                            return confirm(
+                                                'Reject this request? Its orders return to the merchant\'s withdrawable balance.',
+                                            );
+                                        "
+                                    >
+                                        @csrf
+                                        <input
+                                            name="reason"
+                                            placeholder="Reason"
+                                            required
+                                            maxlength="200"
+                                        />
+                                        <button class="quiet" type="submit">
+                                            Reject
+                                        </button>
+                                    </form>
+                                @endif
+                            </td>
+                        </tr>
+                    @empty
+                        <tr>
+                            <td colspan="9" class="empty">
+                                No withdrawal requests yet.
+                            </td>
+                        </tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section>
+        <div class="section-head">
+            <div>
                 <h2>Settlement batches</h2>
                 <p>Every recorded payout and adjustment, newest first.</p>
             </div>

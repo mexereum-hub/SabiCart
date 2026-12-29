@@ -206,7 +206,7 @@ class Worker
                 return;
             }if (! OrderTransitions::allowed($current->payment_status, 'paid')) {
                 return;
-            }DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'paid', 'updated_at' => now()]);
+            }DB::table('store_orders')->where('id', $order->id)->update(['payment_status' => 'paid', 'paid_at' => now(), 'updated_at' => now()]);
             $current->payment_status = 'paid';
             $current->fulfillment_code = OrderCode::issue($current);
             (new Commerce)->paymentConfirmed($store, $current);

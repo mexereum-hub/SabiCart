@@ -26,6 +26,7 @@ use App\Services\SetupProgress;
 use App\Services\Shipping;
 use App\Services\Storefront;
 use App\Services\StorefrontTheme;
+use App\Services\Withdrawal;
 use App\Services\Worker;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
@@ -125,7 +126,70 @@ class DashboardController extends Controller
             'outstanding' => Settlement::outstandingForStores(),
             'settlements' => $settlements,
             'stores' => DB::table('stores')->orderBy('name')->get(['id', 'name', 'currency']),
+            'withdrawalRequests' => Withdrawal::adminQueue(),
         ]);
+    }
+
+    // Merchant requests a payout of their eligible (past-clearing) balance.
+    public function merchantPayoutRequest(Request $r)
+    {
+        $s = $this->merchant($r);
+        try {
+            $req = Withdrawal::request($s, $r->user());
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['payout' => $e->getMessage()]);
+        }
+        $this->audit($r, 'withdrawal.requested', $s->id, '#'.$req->id.':'.$req->net_kobo.' '.$req->currency);
+
+        return back()->with('message', 'Payout request #'.$req->id.' submitted — '.Money::format((int) $req->net_kobo, $req->currency).' across '.$req->order_count.' order(s). An operator will process the transfer shortly.');
+    }
+
+    public function merchantPayoutCancel(Request $r, int $id)
+    {
+        $s = $this->merchant($r);
+        $req = DB::table('withdrawal_requests')->where('id', $id)->where('store_id', $s->id)->first();
+        abort_unless($req, 404);
+        try {
+            Withdrawal::cancel($req);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['payout' => $e->getMessage()]);
+        }
+        $this->audit($r, 'withdrawal.cancelled', $s->id, '#'.$id);
+
+        return back()->with('message', 'Payout request #'.$id.' cancelled — its orders are withdrawable again.');
+    }
+
+    // Operator marks a withdrawal request paid with the bank transfer receipt.
+    public function adminWithdrawalPay(Request $r, int $id)
+    {
+        $this->admin($r);
+        $req = DB::table('withdrawal_requests')->where('id', $id)->first();
+        abort_unless($req, 404);
+        $v = $r->validate(['external_reference' => 'required|string|max:120', 'note' => 'nullable|string|max:1000']);
+        try {
+            $batch = Withdrawal::pay($req, $r->user()->id, $v['external_reference'], $v['note'] ?? null);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['withdrawal' => $e->getMessage()]);
+        }
+        $this->audit($r, 'withdrawal.paid', $req->store_id, '#'.$id.' → '.$batch->reference.':'.$batch->net_kobo);
+
+        return back()->with('message', 'Withdrawal #'.$id.' paid — settlement '.$batch->reference.' recorded for '.Money::format((int) $batch->net_kobo, $batch->currency).'.');
+    }
+
+    public function adminWithdrawalReject(Request $r, int $id)
+    {
+        $this->admin($r);
+        $req = DB::table('withdrawal_requests')->where('id', $id)->first();
+        abort_unless($req, 404);
+        $v = $r->validate(['reason' => 'required|string|max:1000']);
+        try {
+            Withdrawal::reject($req, $r->user()->id, $v['reason']);
+        } catch (RuntimeException $e) {
+            return back()->withErrors(['withdrawal' => $e->getMessage()]);
+        }
+        $this->audit($r, 'withdrawal.rejected', $req->store_id, '#'.$id.': '.$v['reason']);
+
+        return back()->with('message', 'Withdrawal #'.$id.' rejected — its orders returned to the merchant\'s withdrawable balance.');
     }
 
     public function settlementPayout(Request $r)
@@ -799,6 +863,11 @@ class DashboardController extends Controller
                 ->limit(20)
                 ->get(),
             'pinUntil' => Billing::pinAccessUntil($s),
+            'withdrawal' => [
+                'eligible' => Withdrawal::eligible($s),
+                'open' => Withdrawal::openRequest($s),
+                'history' => Withdrawal::history($s),
+            ],
             'payouts' => DB::table('settlements')->where('store_id', $s->id)->orderByDesc('id')->limit(10)->get(),
             'report' => Reporting::forStore($s),
             'shippingConfigured' => Shipping::configured($s),
@@ -1477,7 +1546,7 @@ class DashboardController extends Controller
             $cur = DB::table('store_orders')->where('id', $o->id)->lockForUpdate()->first();
             if (! $cur || ! OrderTransitions::allowed($cur->payment_status, 'paid')) {
                 return;
-            }$update = ['payment_status' => 'paid', 'updated_at' => now()];
+            }$update = ['payment_status' => 'paid', 'paid_at' => $cur->paid_at ?: now(), 'updated_at' => now()];
             if (empty($cur->fulfillment_code)) {
                 $cur->fulfillment_code = OrderCode::issue($cur);
                 $update['fulfillment_code'] = $cur->fulfillment_code;

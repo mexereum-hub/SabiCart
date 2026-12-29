@@ -91,6 +91,96 @@
                         @endforeach
                     </div>
                 @endif
+                <h3>Withdraw funds</h3>
+                @php
+                    $wd = $withdrawal;
+                    $el = $wd['eligible'];
+                    $payable = $el['net'] - $el['fee'];
+                @endphp
+                <p class="muted">Paid orders become withdrawable {{ \App\Services\Withdrawal::clearingHours() }} hours after payment. Each withdrawal carries a flat {{ \App\Services\Money::format($el['fee'], $store->currency) }} transfer fee; the minimum payout after the fee is {{ \App\Services\Money::format($el['min'], $store->currency) }}.</p>
+                @if ($wd['open'])
+                    <div class="subscription">
+                        <strong>Payout request #{{ $wd['open']->id }}</strong
+                        ><span class="badge">Pending</span
+                        ><small
+                            >{{ \App\Services\Money::format((int) $wd['open']->net_kobo, $wd['open']->currency) }} · {{ $wd['open']->order_count }} orders
+                            · requested {{ $wd['open']->created_at }}</small
+                        >
+                    </div>
+                    <form
+                        method="post"
+                        action="/merchant/payouts/{{ $wd['open']->id }}/cancel"
+                        onsubmit="
+                            return confirm(
+                                'Cancel this payout request? Its orders become withdrawable again.',
+                            );
+                        "
+                    >
+                        @csrf
+                        <button class="quiet">Cancel request</button>
+                    </form>
+                @else
+                    <div class="compact-list">
+                        <div>
+                            <span>Withdrawable now</span
+                            ><span
+                                ><strong
+                                    >{{ \App\Services\Money::format($el['net'], $store->currency) }}</strong
+                                >
+                                <small
+                                    >{{ $el['count'] }} order{{ $el['count'] === 1 ? '' : 's' }} ·
+                                    fee {{ \App\Services\Money::format($el['fee'], $store->currency) }}</small
+                                ></span
+                            >
+                        </div>
+                        @if ($el['clearing_count'] > 0)
+                            <div>
+                                <span
+                                    >Still in clearing ({{ \App\Services\Withdrawal::clearingHours() }}h)</span
+                                ><span
+                                    >{{ \App\Services\Money::format($el['clearing_net'], $store->currency) }} · {{ $el['clearing_count'] }} order{{ $el['clearing_count'] === 1 ? '' : 's' }}</span
+                                >
+                            </div>
+                        @endif
+                    </div>
+                    @error ('payout')
+                        <p class="error">{{ $message }}</p>
+                    @enderror
+                    @if ($el['count'] > 0 && $payable >= $el['min'])
+                        <form method="post" action="/merchant/payouts/request">
+                            @csrf
+                            <button>
+                                Request payout of {{ \App\Services\Money::format($payable, $store->currency) }}
+                            </button>
+                        </form>
+                    @elseif ($el['count'] > 0)
+                        <p class="muted">Your withdrawable balance is below the minimum payout after the transfer fee — keep selling to reach it.</p>
+                    @else
+                        <p class="empty">Nothing withdrawable yet.</p>
+                    @endif
+                @endif
+                @if ($wd['history']->isNotEmpty())
+                    <h3>Payout requests</h3>
+                    <div class="compact-list">
+                        @foreach ($wd['history'] as $wr)
+                            <div>
+                                <span
+                                    ><strong>#{{ $wr->id }}</strong
+                                    ><small
+                                        >{{ $wr->created_at }} · {{ $wr->order_count }} orders
+                                        · fee {{ \App\Services\Money::format((int) $wr->fee_kobo, $wr->currency) }}</small
+                                    ></span
+                                ><span
+                                    >{{ \App\Services\Money::format((int) $wr->net_kobo, $wr->currency) }}
+                                    <span
+                                        class="badge"
+                                        >{{ ucfirst($wr->status) }}</span
+                                    ></span
+                                >
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
             </section>
             <section>
                 <h3>Earnings</h3>
@@ -156,7 +246,7 @@
                         >
                     </div>
                 </div>
-                <p class="muted">Only paid orders count toward gross and net. Discounts, delivery fees and ad-reward credits are components inside the gross total. Refunded orders are listed separately and excluded from net. Commission is 3% of the order total, rounded to the nearest kobo. Payouts are made offline by the platform and recorded below.</p>
+                <p class="muted">Only paid orders count toward gross and net. Discounts, delivery fees and ad-reward credits are components inside the gross total. Refunded orders are listed separately and excluded from net. Commission is 3% of the order total, rounded to the nearest kobo. Payouts are made offline by the platform and recorded below — see the <a href="/payouts">Merchant Payouts &amp; Withdrawals</a> policy.</p>
                 @if ($payouts->isNotEmpty())
                     <h3>Payout history</h3>
                     <div class="table-wrap">

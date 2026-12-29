@@ -112,7 +112,8 @@
                 <a href="/privacy">Privacy Policy</a>
                 @if (config('policies.preview'))
                     <a href="/terms">Terms of Service</a
-                    ><a href="/data-deletion">Data deletion instructions</a>
+                    ><a href="/data-deletion">Data deletion instructions</a
+                    ><a href="/payouts">Merchant payouts</a>
                 @endif
             </nav>
             Design by Kobolabs Limited and Creativemexy Solutions

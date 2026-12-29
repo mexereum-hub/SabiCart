@@ -47,7 +47,7 @@
         <p>We aim to acknowledge requests promptly and respond within applicable legal time limits. If we need more information, cannot fulfil a request or need additional time, we will explain the reason and available next steps. A request may be declined where the law permits or requires retention.</p>
 
         <h2>4. What can be deleted or retained</h2>
-        <p>After review, we may delete or anonymise eligible account details, store profile information, verification records, contact details and conversation data. We may retain information needed for open orders, payments, refunds, settlements, disputes, tax or accounting obligations, fraud prevention and legal claims.</p>
+        <p>After review, we may delete or anonymise eligible account details, store profile information, verification records, contact details and conversation data. We may retain information needed for open orders, payments, refunds, settlements, disputes, tax or accounting obligations, fraud prevention, legal claims and records of billing or promotional access granted.</p>
         <p>Copies in backups may remain until the backup is rotated. We will explain relevant retention criteria and any information that remains. Clearing an abandoned cart does not remove the associated conversation or order records.</p>
 
         <h2>5. Information held by other providers</h2>

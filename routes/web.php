@@ -25,7 +25,7 @@ Route::get('/', function () {
 });
 Route::get('/privacy', fn () => view('policies.privacy'));
 
-foreach (['terms' => 'terms', 'data-deletion' => 'data-deletion'] as $path => $page) {
+foreach (['terms' => 'terms', 'data-deletion' => 'data-deletion', 'payouts' => 'payouts'] as $path => $page) {
     Route::get('/'.$path, function () use ($page) {
         abort_unless(config('policies.preview'), 404);
 
@@ -102,6 +102,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/admin/settlements', [DashboardController::class, 'settlementPayout']);
         Route::post('/admin/settlements/adjustment', [DashboardController::class, 'settlementAdjust']);
         Route::post('/admin/settlements/{id}/void', [DashboardController::class, 'settlementVoid']);
+        Route::post('/admin/withdrawals/{id}/pay', [DashboardController::class, 'adminWithdrawalPay']);
+        Route::post('/admin/withdrawals/{id}/reject', [DashboardController::class, 'adminWithdrawalReject']);
         Route::get('/admin/orders/export', [DashboardController::class, 'adminOrderExport']);
         Route::get('/admin/orders/{id}', [DashboardController::class, 'adminOrderShow']);
         Route::get('/admin/health', [DashboardController::class, 'adminHealth']);
@@ -132,6 +134,8 @@ Route::middleware('auth')->group(function () {
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
                 Route::post('/merchant/subscription/pin', [BillingController::class, 'redeemPin'])->middleware('throttle:10,1');
+                Route::post('/merchant/payouts/request', [DashboardController::class, 'merchantPayoutRequest'])->middleware('throttle:10,1');
+                Route::post('/merchant/payouts/{id}/cancel', [DashboardController::class, 'merchantPayoutCancel'])->middleware('throttle:10,1');
                 Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
                 Route::middleware('subscribed')->group(function () {
                     Route::get('/merchant', [DashboardController::class, 'merchantHome']);

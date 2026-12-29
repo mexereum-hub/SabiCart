@@ -38,6 +38,12 @@
                 the payment provider.
             </li>
             <li>
+                <strong>Access codes.</strong> Promotional access PINs issued to
+                a merchant, the email address they were sent to where provided,
+                and records of each redemption — the store, user, code used and
+                the access period granted.
+            </li>
+            <li>
                 <strong>Advertising and rewards.</strong> Campaign content,
                 destination and image URLs, campaign payments and moderation
                 status, impressions and clicks. For optional WhatsApp offers we
@@ -57,8 +63,8 @@
         <h2>3. Why we use information</h2>
         <ul>
             <li>
-                To set up accounts, verify merchants, administer billing and
-                manage store access.
+                To set up accounts, verify merchants, administer billing, manage
+                store access and apply promotional access codes.
             </li>
             <li>
                 To show products, maintain carts, arrange delivery quotes,

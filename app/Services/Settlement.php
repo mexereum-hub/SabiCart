@@ -23,6 +23,7 @@ class Settlement
             ->where('store_id', $store->id)
             ->where('payment_status', 'paid')
             ->whereNull('settlement_id')
+            ->whereNull('withdrawal_request_id')
             ->selectRaw('count(*) as n, coalesce(sum(amount),0) as gross, coalesce(sum(commission_amount),0) as commission')
             ->first();
 
@@ -50,6 +51,7 @@ class Settlement
             ->join('stores', 'stores.id', '=', 'store_orders.store_id')
             ->where('store_orders.payment_status', 'paid')
             ->whereNull('store_orders.settlement_id')
+            ->whereNull('store_orders.withdrawal_request_id')
             ->select('store_orders.store_id', 'stores.name as store_name', 'stores.currency',
                 DB::raw('count(*) as order_count'),
                 DB::raw('coalesce(sum(store_orders.amount),0) as gross'),
@@ -78,6 +80,7 @@ class Settlement
                 ->where('store_id', $store->id)
                 ->where('payment_status', 'paid')
                 ->whereNull('settlement_id')
+                ->whereNull('withdrawal_request_id')
                 ->lockForUpdate()
                 ->get(['id', 'amount', 'commission_amount']);
 
