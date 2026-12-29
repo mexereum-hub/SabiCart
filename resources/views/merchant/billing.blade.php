@@ -64,6 +64,33 @@
                 @elseif ($store->billing_model!=='commission')
                     <p class="empty">No subscription yet.</p>
                 @endif
+                @if ($pinUntil)
+                    <p>
+                        <strong>Access PIN.</strong> Free access until
+                        <strong>{{ $pinUntil }}</strong> — no subscription and
+                        no commission on sales while it lasts.
+                    </p>
+                @endif
+                @if ($pinAccess->isNotEmpty())
+                    <h3>PIN access history</h3>
+                    <div class="compact-list">
+                        @foreach ($pinAccess as $pa)
+                            <div>
+                                <span
+                                    ><strong
+                                        >{{ $pa->pin_label ?: 'Access PIN '.$pa->code_prefix }}</strong
+                                    ><small
+                                        >Redeemed {{ \Illuminate\Support\Carbon::parse($pa->created_at)->toFormattedDateString() }} · {{ \App\Services\AccessPins::durationLabel((int)$pa->duration_hours) }} access
+                                        · {{ \Illuminate\Support\Carbon::parse($pa->access_until)->toFormattedDateString() }}</small
+                                    ></span
+                                ><span
+                                    class="badge"
+                                    >{{ strtotime($pa->access_until) > time() ? 'Active' : 'Expired' }}</span
+                                >
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
             </section>
             <section>
                 <h3>Earnings</h3>

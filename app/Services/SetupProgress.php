@@ -61,7 +61,7 @@ class SetupProgress
         ];
 
         $billingActive = Billing::active($store);
-        $billingLabel = Billing::onCommission($store) ? '3% per-order plan' : 'Subscription plan';
+        $billingLabel = Billing::pinActive($store) ? 'free-access PIN' : (Billing::onCommission($store) ? '3% per-order plan' : 'Subscription plan');
         $steps[] = [
             'key' => 'billing',
             'label' => 'Billing',

@@ -69,6 +69,7 @@
                     ><a href="/admin/orders">Orders</a
                     ><a href="/admin/stores">Stores</a
                     ><a href="/admin/plans">Plans</a
+                    ><a href="/admin/pins">Access PINs</a
                     ><a href="/admin/verification">Verification (Korapay)</a
                     ><a href="/admin/health">System health</a
                     ><a href="/admin/settlements">Settlements</a

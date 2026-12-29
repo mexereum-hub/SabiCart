@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Services\AccessPins;
 use App\Services\Activation;
 use App\Services\Ad;
+use App\Services\Billing;
 use App\Services\Commerce;
 use App\Services\EnvFile;
 use App\Services\Health;
@@ -619,6 +621,62 @@ class DashboardController extends Controller
         return back()->with('message', 'Plan availability updated. Existing subscriptions are unchanged.');
     }
 
+    public function adminPins(Request $r)
+    {
+        $this->admin($r);
+        $pins = DB::table('access_pins')
+            ->leftJoin('users', 'users.id', '=', 'access_pins.created_by')
+            ->select('access_pins.*', 'users.name as creator')
+            ->orderByDesc('access_pins.id')
+            ->get()
+            ->map(function ($p) {
+                $p->redemptions = DB::table('pin_redemptions')->where('access_pin_id', $p->id)->count();
+                $p->duration_label = AccessPins::durationLabel((int) $p->duration_hours);
+
+                return $p;
+            });
+
+        return view('admin.pins', ['pins' => $pins]);
+    }
+
+    // Generates an access PIN and optionally emails it in one step. The
+    // plaintext code is flashed once for copying — only its HMAC is stored.
+    public function pinCreate(Request $r)
+    {
+        $this->admin($r);
+        $v = $r->validate([
+            'label' => 'nullable|string|max:80',
+            'duration' => 'required|integer|min:1|max:8760',
+            'unit' => 'required|in:hours,days,weeks',
+            'max_uses' => 'nullable|integer|min:1|max:1000000',
+            'expires_at' => 'nullable|date|after:today',
+            'email' => 'nullable|email|max:190',
+        ]);
+        $hours = (int) $v['duration'] * ['hours' => 1, 'days' => 24, 'weeks' => 168][$v['unit']];
+        $expiresAt = ! empty($v['expires_at']) ? date('Y-m-d 23:59:59', strtotime($v['expires_at'])) : null;
+        $generated = AccessPins::generate();
+        $id = DB::table('access_pins')->insertGetId(['code_lookup' => $generated['lookup'], 'code_prefix' => $generated['prefix'], 'label' => $v['label'] ?? null, 'duration_hours' => $hours, 'max_uses' => $v['max_uses'] ?? null, 'expires_at' => $expiresAt, 'active' => 1, 'created_by' => $r->user()->id, 'created_at' => now(), 'updated_at' => now()]);
+        $this->audit($r, 'pin.created', null, $generated['prefix'].' '.$id.' '.$v['unit'].'='.$hours.'h');
+        $emailed = null;
+        if (! empty($v['email'])) {
+            $emailed = AccessPins::emailPin($v['email'], $generated['code'], $hours, $expiresAt, $v['label'] ?? null);
+            $this->audit($r, $emailed ? 'pin.emailed' : 'pin.email_failed', null, $v['email']);
+        }
+
+        return back()->with('message', 'Access PIN created — '.AccessPins::durationLabel($hours)." of free access.".($v['email'] ?? null ? ($emailed ? ' Emailed to '.$v['email'].'.' : ' Email to '.$v['email'].' failed — copy the code below and send it manually.') : ''))->with('pin_code', $generated['code'])->with('pin_id', $id);
+    }
+
+    public function pinStatus(Request $r, int $id)
+    {
+        $this->admin($r);
+        abort_unless(DB::table('access_pins')->where('id', $id)->exists(), 404);
+        $pin = DB::table('access_pins')->where('id', $id)->first();
+        DB::table('access_pins')->where('id', $id)->update(['active' => $pin->active ? 0 : 1, 'updated_at' => now()]);
+        $this->audit($r, 'pin.visibility', null, (string) $id.':'.($pin->active ? 'disabled' : 'enabled'));
+
+        return back()->with('message', $pin->active ? 'PIN disabled — it can no longer be redeemed. Access already granted still runs to its end date.' : 'PIN enabled.');
+    }
+
     public function messageRetry(Request $r, int $id)
     {
         $this->admin($r);
@@ -733,6 +791,14 @@ class DashboardController extends Controller
             'subscription' => DB::table('subscriptions')->join('plans', 'plans.id', '=', 'subscriptions.plan_id')->where('subscriptions.store_id', $s->id)->select('subscriptions.*', 'plans.name as plan_name')->first(),
             'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(),
             'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(),
+            'pinAccess' => DB::table('pin_redemptions')
+                ->join('access_pins', 'access_pins.id', '=', 'pin_redemptions.access_pin_id')
+                ->where('pin_redemptions.store_id', $s->id)
+                ->select('pin_redemptions.*', 'access_pins.label as pin_label', 'access_pins.code_prefix', 'access_pins.duration_hours')
+                ->orderByDesc('pin_redemptions.id')
+                ->limit(20)
+                ->get(),
+            'pinUntil' => Billing::pinAccessUntil($s),
             'payouts' => DB::table('settlements')->where('store_id', $s->id)->orderByDesc('id')->limit(10)->get(),
             'report' => Reporting::forStore($s),
             'shippingConfigured' => Shipping::configured($s),

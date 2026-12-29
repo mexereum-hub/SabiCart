@@ -67,6 +67,35 @@
             </p>
         @endif
     </section>
+    @if ($pinUntil ?? null)
+        <section>
+            <h2>Free access active</h2>
+            <p>
+                <strong>Access PIN.</strong> Your store has free access until
+                <strong>{{ $pinUntil }}</strong> — no subscription and no
+                commission on sales while it lasts. You can still choose a plan
+                below to extend access beyond that date.
+            </p>
+        </section>
+    @endif
+    <section>
+        <h2>Have an access PIN?</h2>
+        <p>Redeem a PIN from a campaign or promotion for free access — no subscription and no commission while it lasts. Access stacks on top of any plan or PIN time you already have.</p>
+        <form method="post" action="/merchant/subscription/pin" class="stack">
+            @csrf
+            <label
+                >Access PIN<input
+                    name="pin"
+                    placeholder="XXXX-XXXX-XXXX"
+                    autocomplete="off"
+                    required
+            /></label>
+            @error ('pin')
+                <p class="error">{{ $message }}</p>
+            @enderror
+            <button class="quiet">Redeem PIN</button>
+        </form>
+    </section>
     <section id="commission">
         <h2>Or pay 3% on every order</h2>
         <p>No upfront payment. SabiCart automatically keeps 3% of each paid order and the remaining 97% is yours. Unpaid, cancelled and refunded orders carry no commission. You and the platform both see the commission and your net earnings in your dashboards.</p>

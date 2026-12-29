@@ -1265,7 +1265,9 @@ class Commerce
         }
         // Snapshot the commission rate on the order at creation time: later
         // plan changes never rewrite what was agreed for this order.
-        $commissionBps = Billing::onCommission($s) ? Billing::COMMISSION_BPS : 0;
+        // Active PIN access is fully free — commission is suppressed while a
+        // redemption is live even for stores on the commission plan.
+        $commissionBps = Billing::onCommission($s) && ! Billing::pinActive($s) ? Billing::COMMISSION_BPS : 0;
         $commission = Billing::commission($total, $commissionBps);
         $deliveryState = $state['method'] === 'delivery' ? ($state['delivery_state'] ?? Shipping::stateInText((string) ($state['address'] ?? ''))) : null;
         $ref = 'ord'.Str::lower(Str::random(30));

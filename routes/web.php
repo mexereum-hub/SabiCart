@@ -67,6 +67,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/admin', [DashboardController::class, 'adminHome']);
         Route::get('/admin/stores', [DashboardController::class, 'adminStores']);
         Route::get('/admin/plans', [DashboardController::class, 'adminPlans']);
+        Route::get('/admin/pins', [DashboardController::class, 'adminPins']);
+        Route::post('/admin/pins', [DashboardController::class, 'pinCreate']);
+        Route::post('/admin/pins/{id}/status', [DashboardController::class, 'pinStatus']);
         Route::get('/admin/verification', [DashboardController::class, 'adminVerification']);
         Route::get('/admin/audit', [DashboardController::class, 'adminAudit']);
         Route::post('/admin/stores', [DashboardController::class, 'onboard']);
@@ -128,6 +131,7 @@ Route::middleware('auth')->group(function () {
                 Route::get('/merchant/subscription', [BillingController::class, 'show'])->name('subscription');
                 Route::post('/merchant/subscription', [BillingController::class, 'start']);
                 Route::post('/merchant/subscription/commission', [BillingController::class, 'commission']);
+                Route::post('/merchant/subscription/pin', [BillingController::class, 'redeemPin'])->middleware('throttle:10,1');
                 Route::get('/merchant/subscription/callback', [BillingController::class, 'callback'])->name('subscription.callback');
                 Route::middleware('subscribed')->group(function () {
                     Route::get('/merchant', [DashboardController::class, 'merchantHome']);

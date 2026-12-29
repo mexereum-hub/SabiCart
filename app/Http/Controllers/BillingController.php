@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AccessPins;
 use App\Services\Billing;
 use App\Services\Paystack;
 use App\Services\ProviderSubscription;
@@ -27,7 +28,27 @@ class BillingController extends Controller
 
         $subActive = $sub && $sub->status === 'active' && $sub->paid_until && strtotime($sub->paid_until) > time();
 
-        return view('subscription', ['store' => $s, 'subscription' => $sub, 'subActive' => $subActive, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first()]);
+        return view('subscription', ['store' => $s, 'subscription' => $sub, 'subActive' => $subActive, 'plans' => DB::table('plans')->where('active', 1)->where('currency', $s->currency)->get(), 'billingPending' => DB::table('billing_attempts')->where('store_id', $s->id)->where('status', 'pending')->orderByDesc('id')->first(), 'pinUntil' => Billing::pinAccessUntil($s)]);
+    }
+
+    // Merchant redeems an admin-issued access PIN for free, commission-free
+    // selling access. Access stacks on top of whatever the store already has.
+    public function redeemPin(Request $r)
+    {
+        $u = $r->user();
+        abort_unless($u->enabled && $u->role === 'merchant' && $u->store_id, 403);
+        $s = DB::table('stores')->where('id', $u->store_id)->first() ?? abort(403);
+        if ($s->status === 'suspended') {
+            return back()->withErrors(['pin' => 'Your store is suspended — contact the platform administrator.']);
+        }
+        $v = $r->validate(['pin' => 'required|string|max:40']);
+        $result = AccessPins::redeem($s, $u, $v['pin']);
+        if (! $result['ok']) {
+            return back()->withErrors(['pin' => $result['message']]);
+        }
+        DB::table('audit_logs')->insert(['actor_id' => $u->id, 'store_id' => $s->id, 'action' => 'pin.redeemed', 'target' => 'access_pin:'.$result['pin_id'].' until '.$result['access_until'], 'created_at' => now(), 'updated_at' => now()]);
+
+        return redirect('/merchant')->with('message', 'PIN accepted — free access until '.date('j M Y', strtotime($result['access_until'])).'. No subscription or commission while it lasts.');
     }
 
     // Merchant agrees to the 3% per-order commission plan during onboarding

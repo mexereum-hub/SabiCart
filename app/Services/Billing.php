@@ -21,8 +21,25 @@ class Billing
         if (self::onCommission($store)) {
             return true;
         }
+        if (self::pinActive($store)) {
+            return true;
+        }
 
         return DB::table('subscriptions')->where('store_id', $store->id)->where('status', 'active')->where('paid_until', '>', now())->exists();
+    }
+
+    // True while the store holds an unexpired access-PIN redemption.
+    public static function pinActive(object $store): bool
+    {
+        return DB::table('pin_redemptions')->where('store_id', $store->id)->where('access_until', '>', now())->exists();
+    }
+
+    // Latest active PIN access end for display, or null.
+    public static function pinAccessUntil(object $store): ?string
+    {
+        $until = DB::table('pin_redemptions')->where('store_id', $store->id)->where('access_until', '>', now())->max('access_until');
+
+        return $until ? date('j M Y', strtotime($until)) : null;
     }
 
     // True when the store is on the per-order commission plan and has agreed.
